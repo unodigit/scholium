@@ -29,13 +29,6 @@ export interface VerifyEmailDidOnlyLink {
 /** Any link shape {@link parseVerifyEmailLink} can return. */
 export type VerifyEmailLinkState = VerifyEmailLink | VerifyEmailDidOnlyLink;
 
-/** Alias for callers that name the DID-only state differently. */
-export type VerifyEmailInboxLink = VerifyEmailDidOnlyLink;
-/** Alias for callers that name the DID-only state differently. */
-export type DidOnlyVerifyEmailLink = VerifyEmailDidOnlyLink;
-/** Alias for callers that name the DID-only state differently. */
-export type VerifyEmailDidOnly = VerifyEmailDidOnlyLink;
-
 /** The slice of {@link ApiClient} the verification page uses. */
 export type VerifyEmailClient = Pick<ApiClient, "post" | "get">;
 
@@ -52,54 +45,6 @@ export const VERIFY_EMAIL_INBOX_TITLE = "Check your email";
 /** Sentence for the calm "check your inbox" state (DID present, no token). */
 export const VERIFY_EMAIL_INBOX_MESSAGE =
   "A confirmation link was emailed to the address saved on this account. Open it from that inbox to verify your email.";
-
-/** Alias: inbox title. */
-export const VERIFY_EMAIL_CHECK_INBOX_TITLE = VERIFY_EMAIL_INBOX_TITLE;
-/** Alias: inbox title. */
-export const VERIFY_EMAIL_CHECK_YOUR_INBOX_TITLE = VERIFY_EMAIL_INBOX_TITLE;
-/** Alias: inbox title. */
-export const VERIFY_EMAIL_INBOX_STATE_TITLE = VERIFY_EMAIL_INBOX_TITLE;
-/** Alias: inbox title. */
-export const VERIFY_EMAIL_DID_ONLY_TITLE = VERIFY_EMAIL_INBOX_TITLE;
-/** Alias: inbox title. */
-export const VERIFY_EMAIL_DID_ONLY_LINK_TITLE = VERIFY_EMAIL_INBOX_TITLE;
-/** Alias: inbox title. */
-export const VERIFY_EMAIL_NO_TOKEN_TITLE = VERIFY_EMAIL_INBOX_TITLE;
-/** Alias: inbox title. */
-export const VERIFY_EMAIL_MISSING_TOKEN_TITLE = VERIFY_EMAIL_INBOX_TITLE;
-/** Alias: inbox title. */
-export const VERIFY_EMAIL_INBOX_HEADING = VERIFY_EMAIL_INBOX_TITLE;
-/** Alias: inbox title. */
-export const VERIFY_EMAIL_CHECK_INBOX_HEADING = VERIFY_EMAIL_INBOX_TITLE;
-/** Alias: inbox title. */
-export const VERIFY_EMAIL_DID_ONLY_HEADING = VERIFY_EMAIL_INBOX_TITLE;
-
-/** Alias: inbox message. */
-export const VERIFY_EMAIL_CHECK_INBOX_MESSAGE = VERIFY_EMAIL_INBOX_MESSAGE;
-/** Alias: inbox message. */
-export const VERIFY_EMAIL_CHECK_YOUR_INBOX_MESSAGE = VERIFY_EMAIL_INBOX_MESSAGE;
-/** Alias: inbox message. */
-export const VERIFY_EMAIL_INBOX_STATE_MESSAGE = VERIFY_EMAIL_INBOX_MESSAGE;
-/** Alias: inbox message. */
-export const VERIFY_EMAIL_DID_ONLY_MESSAGE = VERIFY_EMAIL_INBOX_MESSAGE;
-/** Alias: inbox message. */
-export const VERIFY_EMAIL_DID_ONLY_LINK_MESSAGE = VERIFY_EMAIL_INBOX_MESSAGE;
-/** Alias: inbox message. */
-export const VERIFY_EMAIL_NO_TOKEN_MESSAGE = VERIFY_EMAIL_INBOX_MESSAGE;
-/** Alias: inbox message. */
-export const VERIFY_EMAIL_NO_TOKEN_LINK_MESSAGE = VERIFY_EMAIL_INBOX_MESSAGE;
-/** Alias: inbox message. */
-export const VERIFY_EMAIL_MISSING_TOKEN_MESSAGE = VERIFY_EMAIL_INBOX_MESSAGE;
-/** Alias: inbox message. */
-export const VERIFY_EMAIL_CHECK_INBOX_COPY = VERIFY_EMAIL_INBOX_MESSAGE;
-/** Alias: inbox message. */
-export const VERIFY_EMAIL_INBOX_COPY = VERIFY_EMAIL_INBOX_MESSAGE;
-/** Alias: inbox message. */
-export const VERIFY_EMAIL_INBOX = VERIFY_EMAIL_INBOX_MESSAGE;
-/** Alias: inbox message. */
-export const VERIFY_EMAIL_CHECK_INBOX = VERIFY_EMAIL_INBOX_MESSAGE;
-/** Alias: inbox message. */
-export const VERIFY_EMAIL_DID_ONLY = VERIFY_EMAIL_INBOX_MESSAGE;
 
 /** Explains why the resend option exists at all. */
 export const VERIFY_EMAIL_EXPIRED_NOTE =
