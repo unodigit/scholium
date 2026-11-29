@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Prod round 1: findings of the prod e2e sweep (2026-11-28/29, https://scholium.nextgenius.com.au, origin/main @ ca89c00) that
+  ALSO reproduce on dev.scholium.fyi (pin 8d18595, re-checked 2026-11-29). Evidence: .claw-forge/journeys/prod/ (p04, p07,
+  _findings.md F6/F7) and .claw-forge/journeys/prod/screenshots/dev-repro/dev/ (02-04).
+  Not here, because they do not reproduce on dev: F1-F4 are Render configuration (cross-site refresh cookie, node key,
+  NEXT_PUBLIC_SITE_URL, SCHOLIUM_ENV); F5 (notification SMTP without a timeout) only shows when the SMTP relay stalls, and dev's
+  Mailpit answers at once (profile save 1.3 s).
+  Decisions (recorded here):
+  D1  Proof of an email address comes only from the inbox. No in-app read (notification list, notification read, dashboard
+      attention item) may carry the confirmation token or a link that contains it. The emailed message keeps the full link;
+      the stored notification payload is unchanged (the email is built from it).
+  D2  In-app, the "Email verification" item and notice link to /verify-email?did=<did> (DID only, no token). That page, given
+      a DID and no token, is a "check your inbox" state, not an error: it says a confirmation link was emailed to the
+      address saved on the account, and offers "Resend verification email" (owner-only on the API; a signed-out visitor is
+      asked to sign in first, as the expired-link state already does). /verify-email with neither DID nor token keeps
+      today's "This verification link is incomplete…" message.
+  D3  A Reader (tier 0) cannot upload: uploads need tier 1 (Member), which takes a confirmed email plus a linked ORCID iD
+      (orcid/promotion.py). The submit notice must not promise a Reader a draft; it names the Member step first. A Member
+      without an endorsement keeps today's "You can prepare a draft now" copy, which is true for them.
+-->
+<bug_spec>
+
+  <bug index="1" shape="core" severity="high"
+       touches_files="apps/api/src/app/modules/notifications/router.py,apps/api/src/app/modules/me/service.py,apps/api/src/app/modules/me/tests/test_me_attention.py,apps/api/src/app/modules/notifications/tests/test_me_api.py">
+    <title>A member can confirm any email address without its inbox: the confirmation link, token included, is shown in their own dashboard</title>
+    <symptoms>profiles/service.py (~L337-339) stores {"email", "link", "did"} in the email.verify notification payload, where link = https://&lt;web&gt;/verify-email?did=…&amp;token=&lt;signed token&gt;. GET /v1/me/notifications returns the payload as-is (notifications/router.py my_notifications, NotificationOut.payload; the read route too), and me/service.py::_email_verification (~L1102-1112) copies payload["link"] into the "Needs your attention" item. Both "Open" links on /me are therefore the full confirmation link (token of 299 chars). On prod and on dev.scholium.fyi a new member saved an address they do not control (repro-f6@example.org on dev), clicked "Open" on their own dashboard, and /verify-email answered "Email verified — The email address saved on this account is now confirmed." without any inbox. A confirmed email is half of the tier-1 (Member) promotion (orcid/promotion.py), so the check proves nothing. Evidence: .claw-forge/journeys/prod/screenshots/p04-email-verification/01-in-app-open-verifies-without-inbox.png, .claw-forge/journeys/prod/screenshots/dev-repro/dev/02-me-attention-link.png, 03-in-app-open-verified-without-inbox.png</symptoms>
+    <reproduction_steps>Sign in as a new member; save a profile with an email address you do not control; open /me; click "Open" on "Email verification" (or GET /v1/me/notifications and take payload.link)</reproduction_steps>
+    <expected>Per D1/D2: for kind email.verify, GET /v1/me/notifications and POST /v1/me/notifications/{id}/read return a payload whose `link` is "/verify-email?did=&lt;url-encoded did&gt;" and which contains no token anywhere (other keys the web reads, such as verified/superseded, unchanged; other kinds unchanged); the dashboard attention item for an unconfirmed email links to that same token-free path. The stored notification row and the outgoing email are unchanged (the email still carries the full link). Tests: test_me_api.py, an email.verify notification read through both routes has no "token=" in its JSON and its link is the DID-only path; test_me_attention.py, the email_verification item's link is exactly "/verify-email?did=&lt;encoded did&gt;"</expected>
+    <actual>Anyone can mark any address as confirmed from inside their own account</actual>
+    <constraints>Do not change the token format, POST /v1/profiles/{did}/verify-email, the resend route, or the stored payload / email template.</constraints>
+  </bug>
+
+  <bug index="2" shape="core" severity="medium"
+       touches_files="apps/web/src/features/web-auth/verify-email.ts,apps/web/src/features/web-auth/verify-email-form.tsx,apps/web/src/features/web-auth/verify-email.test.ts">
+    <title>/verify-email opened from the dashboard without a token is a dead end ("This verification link is incomplete") with no way to get a new link</title>
+    <symptoms>verify-email-form.tsx (~L108-121): parseVerifyEmailLink (verify-email.ts ~L54-60) returns null unless both did and token are present, and the form then shows VERIFY_EMAIL_LINK_INCOMPLETE_MESSAGE as a failure; resend() returns early when link is null (~L140-143), so no resend is possible. Once bug 1 makes the dashboard's "Email verification" item link to /verify-email?did=&lt;did&gt; (no token), a member who follows it lands on an error with nothing to do. Today the same page is reached with no query string by me/service.py's fallback link</symptoms>
+    <reproduction_steps>As a member with an unconfirmed email, open /verify-email?did=&lt;your did&gt; (no token)</reproduction_steps>
+    <expected>Per D2: with a DID and no token the page is a calm "check your inbox" state (not a failure, no POST to verify-email): a heading and sentence saying a confirmation link was emailed to the address saved on this account and must be opened from that inbox, plus the existing "Resend verification email" control wired to POST /v1/profiles/{did}/verify-email/resend for that DID, with the existing sent / needs-sign-in / failed states. With neither DID nor token the incomplete-link message stays. With DID and token behaviour is unchanged. Tests in verify-email.test.ts: parsing "?did=x" yields a DID-only link state distinct from a full link and from null; the copy for the inbox state does not contain "incomplete"</expected>
+    <actual>The member sees an error and cannot ask for a new link from the page the dashboard sent them to</actual>
+  </bug>
+
+  <bug index="3" shape="core" severity="medium"
+       touches_files="apps/web/src/features/submit/eligibility.ts,apps/web/src/features/submit/eligibility.test.ts,apps/web/src/features/submit/tus-upload.ts,apps/web/src/features/submit/tus-upload.test.ts">
+    <title>The submit page tells a Reader they can prepare a draft, then refuses their first file with "the caller is tier 0 (Reader)"</title>
+    <symptoms>eligibility.ts describeBlocker, case "tier" with the default required tier (~L176-183): "Submitting needs an Author account — Your account is a Reader account. An established Reviewer makes you an Author by endorsing you in a category. You can prepare a draft now; it cannot be signed until you are endorsed." Uploads need tier 1 (uploads/router.py _require_member), so for a tier-0 Reader the first file fails: POST /v1/uploads 403 and the file row shows the API problem detail verbatim (tus-upload.ts ~L146-152): "Failed · Stopped at 0% · This action requires tier 1 (Member) or higher; the caller is tier 0 (Reader)." Nothing tells the Reader that the way to Member is a confirmed email plus a linked ORCID iD. Reproduced on prod and on dev.scholium.fyi. Evidence: .claw-forge/journeys/prod/screenshots/p07-submit-gating-and-upload/01-submit-start.png, 02-pdf-uploaded.png, .claw-forge/journeys/prod/screenshots/dev-repro/dev/04-submit-reader-upload-refused.png</symptoms>
+    <reproduction_steps>Sign up as a new member (tier 0, no ORCID); open /submit; read the notice; add any PDF to Paper</reproduction_steps>
+    <expected>Per D3: for blocker.tier 0 the notice title stays "Submitting needs an Author account" and the body says the first step is becoming a Member by confirming the email and linking the ORCID iD (from the dashboard or onboarding), after which an established Reviewer can endorse them; it does not say "You can prepare a draft now". For tier 1 (Member) the body is unchanged. A 403 upload answer whose problem detail is the tier requirement ("requires tier 1") is shown in the file row as a reader sentence ("Uploading needs a Member account: confirm your email and link your ORCID iD first."), never the API's "the caller is tier 0" wording; other upload errors keep their detail. Tests: eligibility.test.ts, tier 0 vs tier 1 bodies; tus-upload.test.ts, a 403 tier problem maps to the reader sentence and another 403 detail passes through</expected>
+    <actual>A promise the next click breaks, followed by API jargon</actual>
+  </bug>
+
+</bug_spec>
