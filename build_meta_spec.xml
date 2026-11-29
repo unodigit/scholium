@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project_specification mode="brownfield">
+  <project_name>Scholium — build hash and Sydney build time in every page's head</project_name>
+  <addition_summary>
+    Every HTML page the web app serves names the build it came from: two meta tags inside head, build-hash (the git
+    commit the build was made from) and build-datetime (when next build ran, as Australia/Sydney wall-clock time).
+    An operator can then tell which commit prod, dev or a container is serving from View Source or curl, without
+    server access. Decisions (recorded here):
+    D1 The tags are &lt;meta name="build-hash" content="..."&gt; and &lt;meta name="build-datetime" content="..."&gt;, each
+       exactly once per page, inside head in the server-rendered HTML (not only after hydration).
+    D2 build-hash is the full lowercase commit SHA. Sources, first valid one wins: the SCHOLIUM_BUILD_SHA environment
+       variable, RENDER_GIT_COMMIT (set by Render during builds), then git rev-parse HEAD in the checkout. A value is
+       valid when it is 7 to 40 hex characters; when none is valid the content is "unknown". The tag is always present.
+    D3 build-datetime is ISO 8601 with seconds and the UTC offset in effect in Australia/Sydney at that instant:
+       2026-11-29T03:05:03Z is "2026-11-29T14:05:03+11:00" (AEDT), 2026-06-15T03:05:03Z is "2026-06-15T13:05:03+10:00"
+       (AEST). Daylight-saving changes are handled by the platform time-zone data (Intl), never a hard-coded offset.
+    D4 Both values are fixed once per build: every page of one build carries the same pair, including pages rendered
+       or revalidated at run time. Under next dev they are fixed when the dev server starts.
+  </addition_summary>
+  <existing_context>
+    <stack>Next.js 16 App Router + TypeScript + Tailwind web app in apps/web (npm workspaces, package.json "type": "module"). apps/web/next.config.js is plain ESM JavaScript: it builds the security headers and redirects, exports helper functions (siteOrigin, isProductionBuild, normalizeScholiumEnv, ...) that apps/web/next.config.test.ts (vitest) imports and tests, and sets output "standalone". The root layout apps/web/src/app/layout.tsx renders html/body and re-exports metadata and viewport from ./site-metadata. Pages add their own metadata; paper pages set metadata.other to citation tags (apps/web/src/features/paper-page/scholarly-metadata.ts, citationTags), and Next replaces a parent's metadata.other with a child's, so a tag placed in the root metadata.other would disappear on paper pages. There is no global-error.tsx; not-found.tsx renders inside the root layout. The web image is built by deploy/containers/web.Containerfile from a context whose .containerignore excludes .git, so git rev-parse cannot run inside the container build; compose.yaml passes NEXT_PUBLIC_API_URL and NEXT_PUBLIC_SITE_URL as build args; scripts/stack-up-staged.sh builds the images for npm run stack:up. Prod's web runs on Render, which sets RENDER_GIT_COMMIT at build time.</stack>
+    <test_baseline>Measured 2026-11-29 on main @ b628a2c: npm test green (API 6227 passed, 4 skipped; web 6305 passed); npm run test:e2e 63 passed.</test_baseline>
+    <conventions>Feature code in apps/web/src/features/&lt;feature&gt;/ with colocated *.test.ts(x); config helpers live in next.config.js and are tested in next.config.test.ts; Playwright journeys in apps/web/tests/e2e/*.spec.ts reach a seeded paper with listedPaper() from roles-fixtures.ts (as branding.spec.ts does)</conventions>
+  </existing_context>
+  <layout>
+    <zone root="apps/api" profile="uv-workspace">
+      <seam tier="discovery">apps/api/src/app/module_loader.py</seam>
+    </zone>
+    <zone root="apps/web" profile="pnpm-single-app">
+      <root template="apps/web/src/app/({plugin})/**" optional="true"/>
+    </zone>
+  </layout>
+  <features_to_add>
+    <category name="Build Identity">
+      <feature index="1" depends_on="" shape="core"
+               touches_files="apps/web/next.config.js,apps/web/next.config.test.ts">
+        <description>System fixes the build identity once per next build in apps/web/next.config.js: an exported resolveBuildHash() returns, per D2, the first valid of SCHOLIUM_BUILD_SHA, RENDER_GIT_COMMIT and git rev-parse HEAD (run with execFileSync in the apps/web directory, a 2 s timeout, stderr ignored, any failure treated as no value), lowercased, else "unknown"; an exported formatSydneyDateTime(date) returns the D3 string built with Intl.DateTimeFormat (timeZone "Australia/Sydney", hourCycle h23, timeZoneName longOffset); at load the config sets process.env.SCHOLIUM_BUILD_HASH and process.env.SCHOLIUM_BUILD_DATETIME only when each is unset, so build workers that load the config again inherit the first values and a value preset by the caller wins, and it passes both through nextConfig.env so Next inlines them into server and client code; next.config.test.ts passes when it checks the source order (SCHOLIUM_BUILD_SHA over RENDER_GIT_COMMIT over git), that an invalid value such as "main" or "" falls through to the next source, that "unknown" is returned when every source fails (git stubbed to throw), that formatSydneyDateTime gives "2026-11-29T14:05:03+11:00" for 2026-11-29T03:05:03Z, "2026-06-15T13:05:03+10:00" for 2026-06-15T03:05:03Z, "2026-04-05T02:30:00+11:00" for 2026-04-04T15:30:00Z and "2026-04-05T02:30:00+10:00" for 2026-04-04T16:30:00Z (the April change), "2026-10-04T01:59:59+10:00" for 2026-10-03T15:59:59Z and "2026-10-04T03:00:00+11:00" for 2026-10-03T16:00:00Z (the October change), and that nextConfig.env carries SCHOLIUM_BUILD_HASH and SCHOLIUM_BUILD_DATETIME; the existing next.config.test.ts tests still pass</description>
+      </feature>
+    </category>
+    <category name="Build Meta Tags">
+      <feature index="2" depends_on="1" shape="core"
+               touches_files="apps/web/src/app/layout.tsx"
+               creates="apps/web/src/app/build-meta.tsx,apps/web/src/app/build-meta.test.tsx,apps/web/tests/e2e/build-meta.spec.ts">
+        <description>UI renders, per D1, meta name="build-hash" and meta name="build-datetime" in the head of every HTML page: apps/web/src/app/build-meta.tsx is a server component that renders the two meta elements from process.env.SCHOLIUM_BUILD_HASH and process.env.SCHOLIUM_BUILD_DATETIME ("unknown" when a value is missing), and the root layout renders it, so no page's own metadata (the paper pages' metadata.other citation tags included) can remove or duplicate them; build-meta.test.tsx passes when rendering BuildMeta yields exactly those two meta elements with the given values and "unknown" for unset values; apps/web/tests/e2e/build-meta.spec.ts passes when, for the server HTML of /, /papers, /signin, an unknown path that answers 404 and a seeded listed paper's /p/{shortId} page (fetched with the request fixture, no JavaScript), the text between head and /head contains exactly one build-hash meta whose content matches ^([0-9a-f]{7,40}|unknown)$ and exactly one build-datetime meta whose content matches ^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+1[01]:00$, all five pages carry the same pair, the paper page still has its citation_title meta; with JavaScript running, the hydrated paper page's document.head holds exactly one of each</description>
+      </feature>
+    </category>
+    <category name="Container Builds">
+      <feature index="3" depends_on="" shape="core"
+               touches_files="deploy/containers/web.Containerfile,compose.yaml,scripts/stack-up-staged.sh,docs/deploy.md">
+        <description>System builds web images that carry the commit even though the build context has no .git: web.Containerfile's builder stage declares ARG SCHOLIUM_BUILD_SHA= and ARG RENDER_GIT_COMMIT= and exposes both as ENV to npm run build (the runtime stage does not need them; the values are inlined at build); compose.yaml's web build args add SCHOLIUM_BUILD_SHA: ${SCHOLIUM_BUILD_SHA:-}; scripts/stack-up-staged.sh exports SCHOLIUM_BUILD_SHA from git rev-parse HEAD before the build stage when it is unset and the script runs in a git checkout (no error when git is missing); docs/deploy.md documents the two meta tags, the SCHOLIUM_BUILD_SHA / RENDER_GIT_COMMIT / git order, that build-datetime is Sydney time, and how to read both with curl -s URL | grep -E 'build-(hash|datetime)'; bash -n scripts/stack-up-staged.sh exits 0, the Containerfile still has one FROM per stage with the new ARG lines after the builder stage's FROM (an ARG before FROM is not visible to RUN), and the existing system tests tests/e2e/test_stack_up_staged.py and tests/e2e/test_delivery_wiring.py still pass</description>
+      </feature>
+    </category>
+  </features_to_add>
+  <integration_points>
+    next.config.js gains resolveBuildHash, formatSydneyDateTime and an env block; its existing exports, headers() and redirects() are unchanged
+    New server component apps/web/src/app/build-meta.tsx, rendered once by apps/web/src/app/layout.tsx
+    web.Containerfile, compose.yaml and scripts/stack-up-staged.sh pass SCHOLIUM_BUILD_SHA into the image build; Render's RENDER_GIT_COMMIT is read without configuration
+  </integration_points>
+  <constraints>
+    Do not change the Content-Security-Policy, the other security headers, the redirects, site-metadata.ts or any page's existing metadata; no inline script is added
+    Non-HTML routes (robots.txt, sitemap.xml, llms.txt, opengraph-image, manifest, API proxies) are unchanged
+    The build never fails because git, .git or a commit variable is missing; it falls back to "unknown"
+    No new runtime or dev dependencies; use Intl, not a date library
+    npm test stays green, and npm run test:e2e stays green without editing existing tests in apps/web/tests/e2e
+  </constraints>
+  <success_criteria>
+    curl of any page of a fresh next build shows one build-hash meta with the commit and one build-datetime meta in Sydney time, inside head
+    A paper page shows both tags and keeps its citation tags
+    A container image built through compose or stack:up, and a Render build, show the real commit, not "unknown"
+    npm test and npm run test:e2e stay green
+  </success_criteria>
+</project_specification>
