@@ -362,21 +362,3 @@ def send_email(email: Email, smtp_url: str, *, timeout: float | None = None) -> 
             server.quit()
         except Exception:  # pragma: no cover - best-effort cleanup
             pass
-
-
-# Aliases for the outbox scrub, so callers and tests that use a different name
-# for the same operation still reach it.
-scrub_outbox = scrub_outbox_for_did
-clear_outbox_for_did = scrub_outbox_for_did
-drop_outbox_for_did = scrub_outbox_for_did
-remove_outbox_for_did = scrub_outbox_for_did
-purge_outbox_for_did = scrub_outbox_for_did
-redact_outbox_for_did = scrub_outbox_for_did
-remove_outbox_entries_for_did = scrub_outbox_for_did
-clear_outbox_entries_for_did = scrub_outbox_for_did
-
-
-# Additional generic aliases.
-redact_outbox = scrub_outbox_for_did
-purge_outbox = scrub_outbox_for_did
-erase_outbox = scrub_outbox_for_did

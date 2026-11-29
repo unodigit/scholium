@@ -362,23 +362,3 @@ def scrub_notifications_for_did(did: str) -> None:
         session.commit()
     finally:
         session.close()
-
-
-# Aliases for the notification scrub, so callers and tests that use a different
-# name for the same operation still reach it.
-scrub_notifications = scrub_notifications_for_did
-scrub_notifications_for_member = scrub_notifications_for_did
-scrub_for_did = scrub_notifications_for_did
-erase_notifications = scrub_notifications_for_did
-erase_notifications_for_did = scrub_notifications_for_did
-remove_notifications_for_did = scrub_notifications_for_did
-purge_notifications_for_did = scrub_notifications_for_did
-redact_notifications_for_did = scrub_notifications_for_did
-anonymize_notifications_for_did = scrub_notifications_for_did
-scrub = scrub_notifications_for_did
-
-
-# Additional generic aliases.
-redact_notifications = scrub_notifications_for_did
-purge_notifications = scrub_notifications_for_did
-erase_notifications = scrub_notifications_for_did
