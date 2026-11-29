@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Prod round 1b (added at the user's request while round 1 runs): F5 of the prod e2e sweep (2026-11-29,
+  .claw-forge/journeys/prod/_findings.md, journey p03 step 1). On dev.scholium.fyi the profile save took 1.3 s because Mailpit
+  answers at once: the defect only shows when the SMTP relay stalls, so the reproduction below uses a listener that never
+  answers.
+  Decisions (recorded here):
+  D1  Mail delivery from a request must be bounded: an SMTP connection, TLS upgrade, login or send that does not finish
+      within 10 s fails, and notify() falls back to the outbox as it already does for any other SMTP error. A profile save
+      never waits longer than that for mail. Callers that pass their own timeout keep it.
+-->
+<bug_spec>
+
+  <bug index="1" shape="core" severity="high"
+       touches_files="apps/api/src/app/modules/notifications/emailer.py,apps/api/src/app/modules/notifications/tests/test_notify.py">
+    <title>Saving a profile with an email can hang for minutes: notification mail is sent inside the request with no SMTP timeout</title>
+    <symptoms>notifications/service.py notify() (~L139-150) calls send_email(email, smtp_url) with no timeout; emailer.py send_email (~L307-330) passes no timeout to smtplib.SMTP/SMTP_SSL when the caller gives none, so a connect, STARTTLS, login or send that stalls blocks the caller indefinitely (socket default None). The profile save runs notify() for the email.verify notice inside PUT /v1/profiles/{did}. On prod (2026-11-29) Save profile with an email stayed on a disabled "Saving…" for over 3.5 minutes (CDP: request pending, no response) and a 200 arrived only after about 5 minutes, although the name, affiliation and the notice row were committed at once. follows/digest.py also calls send_email without a timeout. Evidence: .claw-forge/journeys/prod/screenshots/p03-onboarding-profile/01-profile-saved.png, 01b-profile-save-stuck.png</symptoms>
+    <reproduction_steps>Point SMTP_URL at a TCP listener that accepts connections but never sends the SMTP greeting (or a blackholed host:port); PUT /v1/profiles/{did} with a new email address, or call send_email directly; time it</reproduction_steps>
+    <expected>Per D1: send_email applies a default timeout of 10 s (a module constant) whenever the caller passes none, so smtplib gets timeout=10 and a stalled connect/greeting/STARTTLS/login/send raises; notify() then logs the email to the outbox (existing except branch) and returns the persisted notification; an explicit timeout argument still wins. Tests in test_notify.py: send_email without a timeout hands smtplib a timeout of 10 (patch smtplib.SMTP/SMTP_SSL and assert the argument); send_email against a local listener that accepts but never answers raises within a short patched default (no real 10 s wait in the suite); notify() with that listener as SMTP_URL returns the notification and writes the outbox entry instead of blocking</expected>
+    <actual>The member's save spinner never finishes; an API worker thread is held for minutes</actual>
+    <constraints>Do not change notify()'s outbox fallback, the email content, or callers that already pass a timeout.</constraints>
+  </bug>
+
+</bug_spec>
