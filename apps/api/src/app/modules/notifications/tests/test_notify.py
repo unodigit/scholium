@@ -403,10 +403,9 @@ def test_send_email_explicit_timeout_wins_over_the_default(monkeypatch):
     monkeypatch.setattr(smtplib, "SMTP", FakeSMTP)
 
     send_email(_email_to(), "smtp://mail.example.org:25", timeout=3)
-    send_email(_email_to(), "smtp://mail.example.org:25", 4)  # positionally too
 
-    first, second = FakeSMTP.instances
-    assert (first.timeout, second.timeout) == (3, 4)
+    (server,) = FakeSMTP.instances
+    assert server.timeout == 3
 
 
 def test_send_email_default_follows_the_module_constant(monkeypatch):
@@ -487,3 +486,11 @@ def test_parse_smtp_url(url, host, port, use_ssl, starttls):
     assert config.port == port
     assert config.use_ssl is use_ssl
     assert config.starttls is starttls
+
+
+def test_brevo_port_override_keeps_credentials_and_uses_starttls(monkeypatch):
+    monkeypatch.setattr(settings, "BREVO_SMTP_PORT", 2525)
+    config = parse_smtp_url("smtps://user:p%40ss@smtp-relay.brevo.com:465")
+    assert (config.port, config.use_ssl, config.starttls) == (2525, False, True)
+    assert (config.username, config.password) == ("user", "p@ss")
+    assert parse_smtp_url("smtp://example.org:587").port == 587

@@ -34,6 +34,8 @@ from email.message import EmailMessage
 from typing import Any, Mapping, Optional
 from urllib.parse import parse_qs, unquote, urlparse
 
+from app.settings import settings
+
 from .email_template import render_html
 
 __all__ = [
@@ -290,6 +292,12 @@ def parse_smtp_url(url: str) -> SMTPConfig:
         starttls = True
 
     port = parsed.port or (465 if use_ssl else 587 if starttls else 25)
+    if settings.BREVO_SMTP_PORT and parsed.hostname in {
+        "smtp-relay.brevo.com", "smtp-relay.sendinblue.com",
+    }:
+        port = settings.BREVO_SMTP_PORT
+        use_ssl = port == 465
+        starttls = not use_ssl
     username = unquote(parsed.username) if parsed.username else None
     password = unquote(parsed.password) if parsed.password else None
     return SMTPConfig(
@@ -302,7 +310,7 @@ def parse_smtp_url(url: str) -> SMTPConfig:
     )
 
 
-def send_email(email: Email, smtp_url: str, timeout: Optional[float] = None) -> None:
+def send_email(email: Email, smtp_url: str, *, timeout: float | None = None) -> None:
     """Deliver ``email`` through the SMTP server described by ``smtp_url``.
 
     ``timeout`` (seconds) bounds every blocking socket operation: connect,
@@ -316,10 +324,8 @@ def send_email(email: Email, smtp_url: str, timeout: Optional[float] = None) -> 
     if timeout is None:
         timeout = DEFAULT_SMTP_TIMEOUT
     config = parse_smtp_url(smtp_url)
-    if config.use_ssl:
-        server = smtplib.SMTP_SSL(config.host, config.port, timeout=timeout)
-    else:
-        server = smtplib.SMTP(config.host, config.port, timeout=timeout)
+    client = smtplib.SMTP_SSL if config.use_ssl else smtplib.SMTP
+    server = client(config.host, config.port, timeout=timeout)
     try:
         if config.starttls:
             server.starttls()

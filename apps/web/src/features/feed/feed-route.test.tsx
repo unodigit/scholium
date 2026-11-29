@@ -2,6 +2,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import ArxivCatalogPage from "../../app/(feed)/papers/arxiv/page";
 import FeedLayout from "../../app/(feed)/layout";
 import FeedRoutePage, { dynamic, metadata } from "../../app/(feed)/papers/page";
 
@@ -267,6 +268,16 @@ describe("feed route (server render)", () => {
     expect(html).not.toContain("Sign in to follow");
   });
 
+  it("shows the six public arXiv picks on the unfiltered Latest tab", async () => {
+    stubApi({ items: [], nextCursor: null });
+
+    const html = await render();
+
+    expect(html).toContain("arXiv picks");
+    expect(html.match(/href="https:\/\/arxiv\.org\/abs\//g)).toHaveLength(6);
+    expect(await render({ tab: "reviewed" })).not.toContain("arXiv picks");
+  });
+
   it("renders a retryable notice instead of throwing when the API is down", async () => {
     vi.stubGlobal(
       "fetch",
@@ -280,6 +291,24 @@ describe("feed route (server render)", () => {
     // The page around it stays usable.
     expect(html).toContain(">Reviewed</a>");
   });
+
+  it.each(["text/html; charset=utf-8", "text/plain"])(
+    "shows a short retry message for a gateway HTML page served as %s",
+    async (contentType) => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+        new Response("<!DOCTYPE html><html><body>Gateway error page</body></html>", {
+          status: 503,
+          headers: { "content-type": contentType },
+        }),
+      ));
+
+      const html = await render();
+
+      expect(html).toContain("Papers are temporarily unavailable.");
+      expect(html).toContain("Try again");
+      expect(html).not.toContain("Gateway error page");
+    },
+  );
 
   it("renders the API's own message for a refused request", async () => {
     stubApi(
@@ -328,5 +357,36 @@ describe("feed layout", () => {
 
     expect(html).toContain("scholium");
     expect(html).toMatch(/<main class="fd-shell"><p>inside<\/p><\/main>/);
+  });
+});
+
+
+describe("public arXiv catalog search", () => {
+  const renderCatalog = async (params: { q?: string; page?: string } = {}) =>
+    renderToStaticMarkup(await ArxivCatalogPage({ searchParams: Promise.resolve(params) }));
+
+  it("offers all 200 unique papers across ten pages", async () => {
+    const ids = new Set<string>();
+    for (let page = 1; page <= 10; page++) {
+      const markup = await renderCatalog({ page: String(page) });
+      const links = [...markup.matchAll(/href="https:\/\/arxiv\.org\/abs\/(\d+\.\d+)"/g)];
+      expect(links).toHaveLength(20);
+      expect(markup).not.toMatch(/200 papers/);
+      for (const [, id] of links) ids.add(id);
+    }
+    expect(ids.size).toBe(200);
+  });
+
+  it.each(["recurrent latent", "Bjorn Engdahl", "arXiv:2608.09888"])(
+    "finds papers by title, author, or identifier using %s",
+    async (q) => {
+      expect(await renderCatalog({ q })).toContain("https://arxiv.org/abs/2608.09888");
+    },
+  );
+
+  it("shows an empty state for a query with no matches", async () => {
+    const markup = await renderCatalog({ q: "zzzz-no-matching-arxiv-paper-zzzz" });
+    expect(markup).toContain("No matching papers");
+    expect(markup).toContain("Clear search");
   });
 });
