@@ -11,6 +11,9 @@ the table is empty.
 
 import logging
 import smtplib
+import socket
+import threading
+import time
 import uuid
 
 import pytest
@@ -25,7 +28,9 @@ from app.modules.notifications import (
     mark_read,
     notify,
     parse_smtp_url,
+    send_email,
 )
+from app.modules.notifications import emailer
 from app.settings import settings
 
 
@@ -35,11 +40,12 @@ class FakeSMTP:
     instances: list["FakeSMTP"] = []
     fail_connect = False
 
-    def __init__(self, host, port):
+    def __init__(self, host, port, timeout=None):
         if FakeSMTP.fail_connect:
             raise smtplib.SMTPConnectError(421, "no server")
         self.host = host
         self.port = port
+        self.timeout = timeout
         self.starttls_called = False
         self.login_args = None
         self.sent = []
@@ -258,8 +264,8 @@ def test_notify_uses_implicit_tls_for_smtps(monkeypatch, dids):
     ssl_instances = []
 
     class FakeSMTPSSL(FakeSMTP):
-        def __init__(self, host, port):
-            super().__init__(host, port)
+        def __init__(self, host, port, timeout=None):
+            super().__init__(host, port, timeout=timeout)
             ssl_instances.append(self)
 
     settings.SMTP_URL = "smtps://mail.example.org:465"
@@ -286,6 +292,167 @@ def test_notify_falls_back_to_outbox_when_smtp_fails(monkeypatch, dids, caplog):
     outbox = get_outbox()
     assert len(outbox) == 1
     assert outbox[0]["reason"] == "smtp delivery failed"
+
+
+# --------------------------------------------------------------------------- #
+# SMTP timeout: a stalled mail host must not hold the request (PUT /v1/profiles)
+# --------------------------------------------------------------------------- #
+
+#: What a stalled mail host costs the suite if the timeout ever goes missing
+#: again: the silent listener hangs up after this long, so the elapsed-time
+#: assertions below fail instead of the run hanging.
+_STALL_HOLD_SECONDS = 5.0
+#: The patched default timeout the stalled-listener tests run with.
+_SHORT_TIMEOUT = 0.3
+#: Generous upper bound for "gave up at the timeout" (well under the hold).
+_GAVE_UP_WITHIN = 3.0
+
+
+class _StalledSMTPServer:
+    """A TCP listener that accepts connections and never sends the greeting.
+
+    A real SMTP server speaks first (``220 ...``); this one stays silent, which
+    is what a wedged or blackholed mail host looks like to :mod:`smtplib`.
+    """
+
+    def __init__(self, hold: float = _STALL_HOLD_SECONDS):
+        self.hold = hold
+        self.accepted = 0
+        self._stop = threading.Event()
+        self._listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self._listener.bind(("127.0.0.1", 0))
+        self._listener.listen()
+        self._listener.settimeout(0.05)
+        self.port = self._listener.getsockname()[1]
+        self.url = f"smtp://127.0.0.1:{self.port}"
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    def _serve(self):
+        while not self._stop.is_set():
+            try:
+                conn, _ = self._listener.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+            self.accepted += 1
+            with conn:
+                conn.settimeout(0.05)
+                deadline = time.monotonic() + self.hold
+                # Read and discard until the client gives up or ``hold`` ends.
+                while not self._stop.is_set() and time.monotonic() < deadline:
+                    try:
+                        if conn.recv(1024) == b"":
+                            break
+                    except socket.timeout:
+                        continue
+                    except OSError:
+                        break
+
+    def close(self):
+        self._stop.set()
+        self._thread.join(timeout=2)
+        self._listener.close()
+
+
+@pytest.fixture
+def stalled_smtp():
+    server = _StalledSMTPServer()
+    try:
+        yield server
+    finally:
+        server.close()
+
+
+def _email_to(address="alice@example.org"):
+    return build_email(address, "email.verify", {"email": address})
+
+
+def test_default_smtp_timeout_is_ten_seconds():
+    assert emailer.DEFAULT_SMTP_TIMEOUT == 10
+
+
+def test_send_email_without_timeout_hands_smtplib_a_default_timeout(monkeypatch):
+    monkeypatch.setattr(smtplib, "SMTP", FakeSMTP)
+
+    send_email(_email_to(), "smtp://mail.example.org:25")
+
+    (server,) = FakeSMTP.instances
+    assert server.timeout == 10
+    assert len(server.sent) == 1
+
+
+def test_send_email_without_timeout_hands_smtp_ssl_a_default_timeout(monkeypatch):
+    seen = []
+
+    class FakeSMTPSSL(FakeSMTP):
+        def __init__(self, host, port, timeout=None):
+            super().__init__(host, port, timeout=timeout)
+            seen.append(self)
+
+    monkeypatch.setattr(smtplib, "SMTP_SSL", FakeSMTPSSL)
+
+    send_email(_email_to(), "smtps://mail.example.org:465")
+
+    (server,) = seen
+    assert server.timeout == 10
+
+
+def test_send_email_explicit_timeout_wins_over_the_default(monkeypatch):
+    monkeypatch.setattr(smtplib, "SMTP", FakeSMTP)
+
+    send_email(_email_to(), "smtp://mail.example.org:25", timeout=3)
+    send_email(_email_to(), "smtp://mail.example.org:25", 4)  # positionally too
+
+    first, second = FakeSMTP.instances
+    assert (first.timeout, second.timeout) == (3, 4)
+
+
+def test_send_email_default_follows_the_module_constant(monkeypatch):
+    """The default is read at call time, so one constant governs every caller."""
+    monkeypatch.setattr(smtplib, "SMTP", FakeSMTP)
+    monkeypatch.setattr(emailer, "DEFAULT_SMTP_TIMEOUT", 7)
+
+    send_email(_email_to(), "smtp://mail.example.org:25")
+
+    (server,) = FakeSMTP.instances
+    assert server.timeout == 7
+
+
+def test_send_email_to_a_host_that_never_greets_raises_at_the_timeout(
+    monkeypatch, stalled_smtp
+):
+    monkeypatch.setattr(emailer, "DEFAULT_SMTP_TIMEOUT", _SHORT_TIMEOUT)
+
+    started = time.monotonic()
+    with pytest.raises((OSError, smtplib.SMTPException)):
+        send_email(_email_to(), stalled_smtp.url)
+    elapsed = time.monotonic() - started
+
+    assert stalled_smtp.accepted == 1  # it connected; the greeting never came
+    assert elapsed < _GAVE_UP_WITHIN
+
+
+def test_notify_with_a_host_that_never_greets_returns_and_logs_to_outbox(
+    monkeypatch, dids, stalled_smtp
+):
+    """The profile save runs notify() inside the request: it must not block."""
+    alice, _ = dids
+    monkeypatch.setattr(emailer, "DEFAULT_SMTP_TIMEOUT", _SHORT_TIMEOUT)
+    settings.SMTP_URL = stalled_smtp.url
+
+    started = time.monotonic()
+    notification = notify(alice, "email.verify", {"email": "alice@example.org"})
+    elapsed = time.monotonic() - started
+
+    assert elapsed < _GAVE_UP_WITHIN
+    assert notification.id is not None
+    assert [row["id"] for row in _rows_for(alice)] == [notification.id]
+    (entry,) = get_outbox()
+    assert entry["reason"] == "smtp delivery failed"
+    assert entry["to"] == "alice@example.org"
+    assert entry["notification_id"] == notification.id
 
 
 def test_recipient_falls_back_to_did_with_at_sign():

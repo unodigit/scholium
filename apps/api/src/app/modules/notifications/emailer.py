@@ -38,6 +38,7 @@ from .email_template import render_html
 
 __all__ = [
     "DEFAULT_FROM",
+    "DEFAULT_SMTP_TIMEOUT",
     "Email",
     "OUTBOX_MAX_ENTRIES",
     "SMTPConfig",
@@ -51,6 +52,11 @@ __all__ = [
 
 DEFAULT_FROM = "noreply@scholium.local"
 DEFAULT_SUBJECT_PREFIX = "[Scholium]"
+
+#: Seconds an SMTP connect, greeting, STARTTLS, login or send may block when
+#: the caller of :func:`send_email` gives no ``timeout``.  Without it smtplib
+#: waits forever on a stalled host and the request that sent the mail hangs.
+DEFAULT_SMTP_TIMEOUT = 10
 
 # Payload keys that may carry the recipient's email address.  Notifications
 # are addressed to a DID, but email needs a real address, so callers put it in
@@ -296,17 +302,24 @@ def parse_smtp_url(url: str) -> SMTPConfig:
     )
 
 
-def send_email(email: Email, smtp_url: str) -> None:
+def send_email(email: Email, smtp_url: str, timeout: Optional[float] = None) -> None:
     """Deliver ``email`` through the SMTP server described by ``smtp_url``.
+
+    ``timeout`` (seconds) bounds every blocking socket operation: connect,
+    greeting, STARTTLS, login and send.  When the caller passes none,
+    :data:`DEFAULT_SMTP_TIMEOUT` applies, so a stalled mail host can never hold
+    the caller (``notify`` runs inside the request that triggered it) forever.
 
     Raises whatever the underlying :mod:`smtplib` call raises; ``notify``
     catches that and falls back to the outbox.
     """
+    if timeout is None:
+        timeout = DEFAULT_SMTP_TIMEOUT
     config = parse_smtp_url(smtp_url)
     if config.use_ssl:
-        server = smtplib.SMTP_SSL(config.host, config.port)
+        server = smtplib.SMTP_SSL(config.host, config.port, timeout=timeout)
     else:
-        server = smtplib.SMTP(config.host, config.port)
+        server = smtplib.SMTP(config.host, config.port, timeout=timeout)
     try:
         if config.starttls:
             server.starttls()
