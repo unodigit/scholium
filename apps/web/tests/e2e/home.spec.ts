@@ -124,7 +124,7 @@ test.describe("the homepage at /", () => {
     );
     // Signed out: the server's actions, which the browser swaps only once it has a session.
     await expect(bar.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/signin");
-    await expect(bar.getByRole("link", { name: "Submit a paper" })).toHaveAttribute("href", "/submit");
+    await expect(bar.getByRole("link", { name: "Sign up" })).toHaveAttribute("href", "/signup");
     await expect(page.getByRole("navigation", { name: "Primary" })).toHaveCount(0);
     await expect(page.locator(".gn-brand, .gn-tabbar-spacer")).toHaveCount(0);
     await expect(page.locator("main#main")).toHaveCount(1);
@@ -498,7 +498,7 @@ test.describe("on a 375 px phone", () => {
     await visit(page, "/");
 
     const mark = await page.locator("header#nav .sch-brand-logo__mark").boundingBox();
-    const action = await page.locator("header#nav").getByRole("link", { name: "Submit a paper" }).boundingBox();
+    const action = await page.locator("header#nav").getByRole("link", { name: "Sign up" }).boundingBox();
 
     // The delivered mark is 27 x 28 at this size; it must not be squeezed.
     expect(mark!.width).toBeGreaterThan(20);
