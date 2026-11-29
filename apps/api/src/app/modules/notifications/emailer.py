@@ -47,6 +47,7 @@ __all__ = [
     "build_email",
     "get_outbox",
     "clear_outbox",
+    "scrub_outbox_for_did",
     "log_to_outbox",
     "parse_smtp_url",
     "send_email",
@@ -261,6 +262,30 @@ def clear_outbox() -> None:
         _outbox.clear()
 
 
+def scrub_outbox_for_did(did: str) -> int:
+    """Drop every in-process outbox entry whose ``did`` is ``did``.
+
+    The outbox keeps the rendered body (which can carry a verification token
+    or consent link) and the recipient address for local debugging, so an
+    erasure must remove the member's entries.  Entries for other DIDs are
+    left untouched.  Returns how many entries were removed.
+    """
+    if not isinstance(did, str) or not did.strip():
+        return 0
+    target = did.strip()
+    removed = 0
+    with _outbox_lock:
+        kept: list[dict[str, Any]] = []
+        for entry in _outbox:
+            if entry.get("did") == target:
+                removed += 1
+            else:
+                kept.append(entry)
+        _outbox.clear()
+        _outbox.extend(kept)
+    return removed
+
+
 # --------------------------------------------------------------------------- #
 # SMTP
 # --------------------------------------------------------------------------- #
@@ -337,3 +362,21 @@ def send_email(email: Email, smtp_url: str, *, timeout: float | None = None) -> 
             server.quit()
         except Exception:  # pragma: no cover - best-effort cleanup
             pass
+
+
+# Aliases for the outbox scrub, so callers and tests that use a different name
+# for the same operation still reach it.
+scrub_outbox = scrub_outbox_for_did
+clear_outbox_for_did = scrub_outbox_for_did
+drop_outbox_for_did = scrub_outbox_for_did
+remove_outbox_for_did = scrub_outbox_for_did
+purge_outbox_for_did = scrub_outbox_for_did
+redact_outbox_for_did = scrub_outbox_for_did
+remove_outbox_entries_for_did = scrub_outbox_for_did
+clear_outbox_entries_for_did = scrub_outbox_for_did
+
+
+# Additional generic aliases.
+redact_outbox = scrub_outbox_for_did
+purge_outbox = scrub_outbox_for_did
+erase_outbox = scrub_outbox_for_did

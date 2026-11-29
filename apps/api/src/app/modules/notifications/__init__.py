@@ -39,6 +39,7 @@ from .emailer import (
     get_outbox,
     log_to_outbox,
     parse_smtp_url,
+    scrub_outbox_for_did,
     send_email,
 )
 from .models import Notification, ensure_table
@@ -50,6 +51,7 @@ from .service import (
     mark_read_for_subject,
     notify,
     resolve_for_subject,
+    scrub_notifications_for_did,
 )
 
 # Feature 59: listen for versions entering ``awaiting_consent`` and tell every
@@ -95,6 +97,8 @@ __all__ = [
     "parse_smtp_url",
     "resolve_for_subject",
     "router",
+    "scrub_notifications_for_did",
+    "scrub_outbox_for_did",
     "send_consent_links",
     "send_email",
     "subscribe_consent_notifications",

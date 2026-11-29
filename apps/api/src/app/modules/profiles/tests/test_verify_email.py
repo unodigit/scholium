@@ -366,14 +366,15 @@ def test_resaving_the_same_address_keeps_its_verification(client, did, auth):
 
 def test_erasure_clears_the_verification(client, did, auth):
     client.put(f"/v1/profiles/{did}", json=PROFILE, headers=auth(did))
-    assert _verify(client, did, _last_token()).status_code == 200
+    token = _last_token()
+    assert _verify(client, did, token).status_code == 200
     assert email_verified(did) is True
 
     assert client.delete(f"/v1/profiles/{did}", headers=auth(did)).status_code == 202
 
     assert email_verified(did) is False
     # No readable profile: there is nothing left to verify.
-    assert _verify(client, did, _last_token()).status_code == 404
+    assert _verify(client, did, token).status_code == 404
 
     client.put(f"/v1/profiles/{did}", json=PROFILE, headers=auth(did))
     assert email_verified(did) is False  # saving after erasure starts unverified

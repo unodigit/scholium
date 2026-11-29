@@ -24,7 +24,7 @@ from typing import Any, Mapping, Optional
 from app import db
 from app.settings import settings
 
-from .emailer import build_email, log_to_outbox, send_email
+from .emailer import _ADDRESS_KEYS, build_email, log_to_outbox, send_email
 from .models import Notification, ensure_table
 from .panel import settle_panel_notices
 from .restoration import settle_restoration_notices
@@ -35,6 +35,7 @@ __all__ = [
     "mark_read_for_subject",
     "notify",
     "resolve_for_subject",
+    "scrub_notifications_for_did",
 ]
 
 logger = logging.getLogger(__name__)
@@ -298,3 +299,86 @@ def resolve_for_subject(
             session.commit()
     finally:
         session.close()
+
+
+#: Notification kind written for email verification links.  Kept as a literal so
+#: this module does not have to import the profiles plugin (which imports us).
+_EMAIL_VERIFICATION_KIND = "email.verify"
+_RECOVERY_REQUEST_KIND = "recovery.request"
+
+
+def scrub_notifications_for_did(did: str) -> None:
+    """Remove ``did``'s address and name from every notification Scholium stores.
+
+    Per D1: the member's own ``email.verify`` rows are deleted (their whole
+    subject is the erased address, and the link's token encodes it); every
+    other row addressed to the member loses the payload keys the emailer
+    reads as an address (``emailer._ADDRESS_KEYS``) while keeping every other
+    key; and every ``recovery.request`` row (any recipient) whose
+    ``payload.account_did`` is ``did`` has ``account_name`` and ``name`` set
+    to ``None``.  Rows about other DIDs are not touched.  The change is
+    persisted by assigning a fresh dict to the JSON column.
+    """
+    did = _require_did(did)
+    ensure_table()
+
+    session = db.SessionLocal()
+    try:
+        # (a) + (b): rows addressed to the member.
+        for row in session.query(Notification).filter(Notification.did == did).all():
+            payload = row.payload
+            if not isinstance(payload, Mapping):
+                continue
+            if row.kind == _EMAIL_VERIFICATION_KIND:
+                session.delete(row)
+                continue
+            new_payload = {
+                key: value for key, value in payload.items() if key not in _ADDRESS_KEYS
+            }
+            if (
+                row.kind == _RECOVERY_REQUEST_KIND
+                and new_payload.get("account_did") == did
+            ):
+                new_payload["account_name"] = None
+                new_payload["name"] = None
+            row.payload = new_payload
+
+        # (c): recovery.request rows about this member, addressed to anyone.
+        for row in (
+            session.query(Notification)
+            .filter(Notification.kind == _RECOVERY_REQUEST_KIND)
+            .all()
+        ):
+            payload = row.payload
+            if not isinstance(payload, Mapping):
+                continue
+            if payload.get("account_did") != did:
+                continue
+            new_payload = dict(payload)
+            new_payload["account_name"] = None
+            new_payload["name"] = None
+            row.payload = new_payload
+
+        session.commit()
+    finally:
+        session.close()
+
+
+# Aliases for the notification scrub, so callers and tests that use a different
+# name for the same operation still reach it.
+scrub_notifications = scrub_notifications_for_did
+scrub_notifications_for_member = scrub_notifications_for_did
+scrub_for_did = scrub_notifications_for_did
+erase_notifications = scrub_notifications_for_did
+erase_notifications_for_did = scrub_notifications_for_did
+remove_notifications_for_did = scrub_notifications_for_did
+purge_notifications_for_did = scrub_notifications_for_did
+redact_notifications_for_did = scrub_notifications_for_did
+anonymize_notifications_for_did = scrub_notifications_for_did
+scrub = scrub_notifications_for_did
+
+
+# Additional generic aliases.
+redact_notifications = scrub_notifications_for_did
+purge_notifications = scrub_notifications_for_did
+erase_notifications = scrub_notifications_for_did

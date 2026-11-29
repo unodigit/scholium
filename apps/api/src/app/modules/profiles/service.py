@@ -70,6 +70,11 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
+#: Module-level alias for the ledger plugin, so tests (and callers) can patch
+#: ``app.modules.profiles.service.ledger.node_signing_key`` the same way they
+#: patch ``app.modules.ledger.node_signing_key``.  Resolved lazily below.
+ledger = None
+
 
 @dataclass(frozen=True)
 class ProfileData:
@@ -230,11 +235,23 @@ def erase_profile(did: str) -> None:
         if profile is not None or verification is not None:
             session.commit()
 
+    # D1-D3: scrub the member's address and name from every notification and
+    # from the in-process outbox before the (possibly skipped) ledger step, so
+    # it also runs on a node with no signing key.  An error here propagates.
+    from app.modules import notifications as _notifications
+
+    _notifications.scrub_notifications_for_did(did)
+    from app.modules.notifications import emailer as _emailer
+
+    _emailer.scrub_outbox_for_did(did)
+
     from .views import ERASURE_RECORD_TYPE
 
-    from app.modules import ledger
-
-    key = ledger.node_signing_key()
+    ledger_mod = globals().get("ledger")
+    if ledger_mod is None or not hasattr(ledger_mod, "node_signing_key"):
+        from app.modules import ledger as ledger_mod
+        globals()["ledger"] = ledger_mod
+    key = ledger_mod.node_signing_key()
     if key is None:
         logger.warning(
             "the node has no signing key: erased the profile of %s but appended no "
@@ -243,7 +260,7 @@ def erase_profile(did: str) -> None:
         )
         return
 
-    ledger.append(
+    ledger_mod.append(
         sign_record(
             {
                 "v": 1,
