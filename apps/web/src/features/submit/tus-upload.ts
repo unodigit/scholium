@@ -143,16 +143,37 @@ export function shouldRetry(error: Error, online = true): boolean {
   return transient && online;
 }
 
-/** The `detail` of an RFC 9457 problem body, when the response has one. */
-function problemDetail(error: Error): string | null {
+/** The problem `type` of the API's tier refusal (`apps/api/src/app/security.py`). */
+const PROBLEM_INSUFFICIENT_TIER = "urn:scholium:problem:insufficient-tier";
+
+/**
+ * What a Reader is told when an upload is refused for their tier. Uploads need
+ * tier 1, so the API's "the caller is tier 0 (Reader)" is plumbing, and the
+ * way up is the Member step, not an endorsement.
+ */
+const UPLOAD_NEEDS_MEMBER =
+  "Uploading needs a Member account: confirm your email and link your ORCID iD first.";
+
+interface ProblemBody {
+  type?: unknown;
+  detail?: unknown;
+}
+
+/** The parsed RFC 9457 problem body, when the response has one. */
+function problemBody(error: Error): ProblemBody | null {
   try {
     const body = (error as Partial<DetailedError>).originalResponse?.getBody();
     const parsed: unknown = body ? JSON.parse(body) : null;
-    const detail = (parsed as { detail?: unknown } | null)?.detail;
-    return typeof detail === "string" && detail ? detail : null;
+    return parsed !== null && typeof parsed === "object" ? (parsed as ProblemBody) : null;
   } catch {
     return null;
   }
+}
+
+/** The `detail` of an RFC 9457 problem body, when the response has one. */
+function problemDetail(error: Error): string | null {
+  const detail = problemBody(error)?.detail;
+  return typeof detail === "string" && detail ? detail : null;
 }
 
 /** Turn what tus-js-client threw into a sentence and a verdict on retrying. */
@@ -189,6 +210,9 @@ export function describeFailure(error: Error): UploadFailure {
       message: `The server had a problem (HTTP ${status}). Try again in a moment.`,
       retryable: true,
     };
+  }
+  if (status === 403 && problemBody(error)?.type === PROBLEM_INSUFFICIENT_TIER) {
+    return { kind: "rejected", status, message: UPLOAD_NEEDS_MEMBER, retryable: true };
   }
   return {
     kind: "rejected",

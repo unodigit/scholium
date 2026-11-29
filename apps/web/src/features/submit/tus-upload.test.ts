@@ -470,6 +470,32 @@ describe("describeFailure", () => {
     });
   });
 
+  it("turns a 403 tier refusal into a Member sentence, never the API's 'caller is tier 0'", () => {
+    const body = JSON.stringify({
+      type: "urn:scholium:problem:insufficient-tier",
+      status: 403,
+      title: "Forbidden",
+      detail: "This action requires tier 1 (Member) or higher; the caller is tier 0 (Reader).",
+      required_tier: 1,
+      caller_tier: 0,
+    });
+    const failure = describeFailure(httpError(403, body));
+    expect(failure).toEqual({
+      kind: "rejected",
+      status: 403,
+      message: "Uploading needs a Member account: confirm your email and link your ORCID iD first.",
+      retryable: true,
+    });
+  });
+
+  it("keeps another 403's own detail", () => {
+    const body = JSON.stringify({
+      type: "urn:scholium:problem:forbidden",
+      detail: "This upload belongs to someone else.",
+    });
+    expect(describeFailure(httpError(403, body)).message).toBe("This upload belongs to someone else.");
+  });
+
   it("reports any other 4xx with the server's detail when it gave one", () => {
     expect(describeFailure(httpError(412, JSON.stringify({ detail: "Send Tus-Resumable." })))).toMatchObject({
       kind: "rejected",

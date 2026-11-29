@@ -173,6 +173,19 @@ export function describeBlocker(blocker: Blocker, options: DescribeOptions = {})
           help: null,
         };
       }
+      if (blocker.tier === 0) {
+        // A Reader cannot upload (uploads need tier 1), so a draft cannot even
+        // be prepared: the first step is the Member step, not an endorsement.
+        return {
+          kind: "tier",
+          title: "Submitting needs an Author account",
+          body:
+            "Your account is a Reader account. The first step is to become a Member: confirm your email " +
+            "address and link your ORCID iD from your dashboard or onboarding. After that, an established " +
+            "Reviewer can endorse you in a category to make you an Author.",
+          help,
+        };
+      }
       return {
         kind: "tier",
         title: "Submitting needs an Author account",

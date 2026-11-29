@@ -93,6 +93,29 @@ describe("describeBlocker", () => {
     expect(message.help).toEqual({ href: `/u/${encodeURIComponent(ME)}`, label: "How to get endorsed" });
   });
 
+  it("tells a Reader to become a Member first, and does not promise a draft", () => {
+    const reader = describeBlocker({ kind: "tier", tier: 0 }, opts);
+    expect(reader.title).toBe("Submitting needs an Author account");
+    expect(reader.body).toMatch(/Reader account/);
+    expect(reader.body).toMatch(/Member/);
+    expect(reader.body).toMatch(/confirm/i);
+    expect(reader.body).toMatch(/email/i);
+    expect(reader.body).toMatch(/ORCID iD/);
+    expect(reader.body).toMatch(/dashboard or onboarding/i);
+    expect(reader.body).toMatch(/endorse/i);
+    expect(reader.body).not.toMatch(/prepare a draft/i);
+    expect(reader.help).toEqual({ href: `/u/${encodeURIComponent(ME)}`, label: "How to get endorsed" });
+  });
+
+  it("keeps a Member's body unchanged, including the draft promise", () => {
+    const member = describeBlocker({ kind: "tier", tier: 1 }, opts);
+    expect(member.title).toBe("Submitting needs an Author account");
+    expect(member.body).toBe(
+      "Your account is a Member account. An established Reviewer makes you an Author by " +
+        "endorsing you in a category. You can prepare a draft now; it cannot be signed until you are endorsed.",
+    );
+  });
+
   it("names the categories the viewer is not endorsed in, and the ones they are", () => {
     const message = describeBlocker(
       { kind: "categories", missing: ["cs.CL", "math.CO"], endorsed: ["cs.AI"] },
