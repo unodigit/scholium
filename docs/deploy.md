@@ -464,6 +464,36 @@ podman build -f deploy/containers/web.Containerfile \
 - Changing `NEXT_PUBLIC_API_URL` or `NEXT_PUBLIC_SITE_URL` needs a rebuild of the web image, which `stack:up` does.
 - Starting over: `npm run stack:reset`. It does not use the staged start ([section 4.4](#44-npm-scripts)), so on podman 4.9 start over with `npm run stack:down -- --volumes` and then `npm run stack:up`.
 
+## 4.8 Build identity (commit and build time)
+
+Every HTML page carries two meta tags in its `head` that name the build it came
+from:
+
+- `<meta name="build-hash" content="...">` — the commit the web image was built
+  from (the full lowercase SHA, or `unknown`).
+- `<meta name="build-datetime" content="...">` — when `next build` ran, as
+  Australia/Sydney wall-clock time (ISO 8601 with seconds and the UTC offset in
+  effect there, e.g. `2026-11-29T14:05:03+11:00`).
+
+Both are fixed once per build, so every page of one build carries the same pair.
+
+The build hash is resolved, first valid one wins, in the order
+SCHOLIUM_BUILD_SHA / RENDER_GIT_COMMIT / git:
+
+1. `SCHOLIUM_BUILD_SHA` (set by the local stack and by `stack-up-staged.sh`),
+2. `RENDER_GIT_COMMIT` (set by Render during its builds, read without configuration),
+3. `git rev-parse HEAD` in the checkout.
+
+A value is valid when it is 7 to 40 hex characters; when none is valid the
+content is `unknown`. `build-datetime` is Sydney time, computed with `Intl`
+(time zone `Australia/Sydney`), never a hard-coded offset.
+
+Read both from a running deployment with:
+
+```sh
+curl -s URL | grep -E 'build-(hash|datetime)'
+```
+
 ## 5. The PostgreSQL test lane
 
 `npm test` runs the API suite on SQLite. `npm run test:pg` runs **the same suite** against PostgreSQL 16 with pgvector, so a dialect difference (raw SQL, boolean literals, time zones, case-sensitive `LIKE`, ordering ties, integer ranges, transaction isolation) cannot hide behind SQLite. Both must pass.

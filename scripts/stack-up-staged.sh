@@ -229,6 +229,16 @@ if [ "$mode" = deps ]; then
   exit 0
 fi
 
+# Build identity for the web image: when SCHOLIUM_BUILD_SHA is unset, take it
+# from the checkout so the image carries the commit even though its build
+# context has no .git. No error when git is missing or this is not a checkout.
+if [ -z "${SCHOLIUM_BUILD_SHA:-}" ]; then
+  if command -v git >/dev/null 2>&1 && [ -e "$root/.git" ]; then
+    SCHOLIUM_BUILD_SHA="$(git rev-parse HEAD 2>/dev/null)" || SCHOLIUM_BUILD_SHA=""
+  fi
+fi
+export SCHOLIUM_BUILD_SHA
+
 # Stage 3: the application, and the ClamAV daemon its bundle scans need (started
 # first; the api and the worker do not wait for it to be ready). The sandbox joins
 # it when its profile is enabled, as it did when one `up` started everything.

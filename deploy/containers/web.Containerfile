@@ -62,6 +62,15 @@ ARG NEXT_PUBLIC_SITE_URL=
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL \
     NEXT_PUBLIC_SITE_URL=$NEXT_PUBLIC_SITE_URL
 
+# Build identity: the commit the image was built from. The build context carries
+# no .git, so the SHA arrives as a build arg from the local stack (or from
+# Render's RENDER_GIT_COMMIT in production). Both are exposed as ENV so
+# next.config.js can pick the first valid one and inline it at build time.
+ARG SCHOLIUM_BUILD_SHA=
+ARG RENDER_GIT_COMMIT=
+ENV SCHOLIUM_BUILD_SHA=$SCHOLIUM_BUILD_SHA \
+    RENDER_GIT_COMMIT=$RENDER_GIT_COMMIT
+
 RUN npm run build --workspace apps/web
 
 # Runtime: only the traced standalone server, static assets and public files.

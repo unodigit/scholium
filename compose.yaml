@@ -284,6 +284,8 @@ services:
         # Inlined into the browser bundle and the Content-Security-Policy.
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:${API_PORT:-8000}}
         NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-http://localhost:${WEB_PORT:-3000}}
+        # Commit the web image was built from (container build has no .git).
+        SCHOLIUM_BUILD_SHA: ${SCHOLIUM_BUILD_SHA:-}
     restart: unless-stopped
     depends_on:
       api:
