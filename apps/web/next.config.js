@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -286,6 +287,104 @@ function legacyFeedRedirects() {
  */
 const WORKSPACE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
+/** This directory: `git rev-parse` runs here, against the checkout's own .git. */
+const APP_DIR = path.dirname(fileURLToPath(import.meta.url));
+
+/**
+ * The build identity: the commit the build came from and when it ran.
+ *
+ * Both are fixed once per build (the first load of this config decides them)
+ * and passed through `nextConfig.env`, so Next inlines them into server and
+ * client code and every page of one build reports the same pair — pages
+ * rendered or revalidated at run time included.
+ */
+
+/** D2: a short or full commit SHA, 7 to 40 hex characters. */
+const BUILD_HASH_PATTERN = /^[0-9a-f]{7,40}$/;
+
+/** A source's value if it is a commit SHA, lowercased; otherwise `null`. */
+function validBuildHash(value) {
+  const hash = (value ?? "").trim().toLowerCase();
+  return BUILD_HASH_PATTERN.test(hash) ? hash : null;
+}
+
+/**
+ * `git rev-parse HEAD` in this checkout, or `null` when git, the .git
+ * directory or the command itself is unavailable. Never throws: a build must
+ * not fail because the image build context has no .git.
+ */
+function gitHeadHash() {
+  try {
+    const output = execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: APP_DIR,
+      timeout: 2000,
+      // stdout only: stderr is ignored, so git's complaints stay out of the
+      // build log and cannot turn a fallback into a failed build.
+      stdio: ["ignore", "pipe", "ignore"],
+      encoding: "utf8",
+    });
+    return validBuildHash(output);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The build hash (D2): the first valid source wins — SCHOLIUM_BUILD_SHA,
+ * then Render's RENDER_GIT_COMMIT, then git rev-parse HEAD. "unknown" when
+ * none names a commit, so the tag is always present.
+ */
+function resolveBuildHash() {
+  return (
+    validBuildHash(process.env.SCHOLIUM_BUILD_SHA) ??
+    validBuildHash(process.env.RENDER_GIT_COMMIT) ??
+    gitHeadHash() ??
+    "unknown"
+  );
+}
+
+/**
+ * D3: ISO 8601 with seconds and the Australia/Sydney UTC offset in effect at
+ * that instant, e.g. 2026-11-29T03:05:03Z → "2026-11-29T14:05:03+11:00".
+ *
+ * The offset comes from Intl's time-zone data (`timeZoneName: "longOffset"`
+ * renders "GMT+11:00"), never from a hard-coded summer/winter pair, so the
+ * daylight-saving changes are handled by the platform.
+ */
+const SYDNEY_DATE_TIME = new Intl.DateTimeFormat("en-AU", {
+  timeZone: "Australia/Sydney",
+  hourCycle: "h23",
+  timeZoneName: "longOffset",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+});
+
+function formatSydneyDateTime(date) {
+  const when = date instanceof Date ? date : new Date(date);
+  const parts = {};
+  for (const { type, value } of SYDNEY_DATE_TIME.formatToParts(when)) {
+    parts[type] = value;
+  }
+  // "GMT+11:00" → "+11:00"; a zone without an offset (UTC) has none.
+  const offset = /^(?:GMT|UTC)([+-]\d{2}:\d{2})$/.exec(parts.timeZoneName ?? "");
+  const zone = offset ? offset[1] : "+00:00";
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}${zone}`;
+}
+
+// Fix the pair once, at the first load of this config. Later loads (Next's
+// build workers import the config again) inherit these values, and a value the
+// caller preset wins over both.
+if (process.env.SCHOLIUM_BUILD_HASH === undefined) {
+  process.env.SCHOLIUM_BUILD_HASH = resolveBuildHash();
+}
+if (process.env.SCHOLIUM_BUILD_DATETIME === undefined) {
+  process.env.SCHOLIUM_BUILD_DATETIME = formatSydneyDateTime(new Date());
+}
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
@@ -296,6 +395,13 @@ const nextConfig = {
   // so the image serves exactly the policy these tests assert.
   output: "standalone",
   outputFileTracingRoot: WORKSPACE_ROOT,
+  // The build's identity, inlined into server and client code so every page
+  // can report the same commit and build time without reading the environment
+  // at request time.
+  env: {
+    SCHOLIUM_BUILD_HASH: process.env.SCHOLIUM_BUILD_HASH,
+    SCHOLIUM_BUILD_DATETIME: process.env.SCHOLIUM_BUILD_DATETIME,
+  },
   // The sitemap revalidates at runtime and lists the docs chapters, which
   // features/docs/handbook.ts reads from docs/handbook/ (its file reads are
   // marked turbopackIgnore so they do not trace the whole project). Ship that
@@ -323,6 +429,8 @@ export {
   isProductionBuild,
   isLoopbackSiteUrl,
   normalizeScholiumEnv,
+  resolveBuildHash,
+  formatSydneyDateTime,
 };
 
 export default nextConfig;

@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { parse as parseQuery, stringify as stringifyQuery } from "node:querystring";
 import path from "node:path";
@@ -6,10 +7,14 @@ import { fileURLToPath } from "node:url";
 import { getRedirectStatus } from "next/dist/lib/redirect-status";
 import { getPathMatch } from "next/dist/shared/lib/router/utils/path-match";
 import { matchHas, prepareDestination } from "next/dist/shared/lib/router/utils/prepare-destination";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_FEED_STATE, FEED_PATH, feedHref } from "./src/features/feed/feed";
 import { DEFAULT_API_BASE_URL, resolveApiBaseUrl } from "./src/lib/api/client";
-import nextConfig from "./next.config.js";
+import nextConfig, { formatSydneyDateTime, resolveBuildHash } from "./next.config.js";
+
+// The build hash falls back to `git rev-parse HEAD`; stub it so the tests
+// decide what git answers (or that it fails) instead of running the real one.
+vi.mock("node:child_process", () => ({ execFileSync: vi.fn() }));
 
 /**
  * The web app's security headers.
@@ -508,5 +513,148 @@ describe("legacy feed links", () => {
     for (const url of ["/search?sort=newest", "/c/cs.AI?tab=reviewed", "/paper/x?category=cs.AI"]) {
       expect(await redirectFor(url), url).toBeNull();
     }
+  });
+});
+
+/**
+ * The build identity (D2 and D3).
+ *
+ * Every page names the commit it came from and when the build ran. The hash
+ * comes from the first valid source in a fixed order, and the datetime is
+ * Australia/Sydney wall-clock time with the offset the platform's time-zone
+ * data says was in effect, not a hard-coded summer/winter pair.
+ */
+
+const APP_DIR = path.dirname(fileURLToPath(import.meta.url));
+const SHA_FROM_ENV = "ABCDEF0123456789ABCDEF0123456789ABCDEF01";
+const SHA_FROM_RENDER = "0123456789abcdef0123456789abcdef01234567";
+const SHA_FROM_GIT = "fedcba9876543210fedcba9876543210fedcba98";
+
+const git = vi.mocked(execFileSync);
+
+beforeEach(() => {
+  git.mockReset();
+  // Default: git cannot answer. Tests that want a hash from the checkout opt in.
+  git.mockImplementation(() => {
+    throw new Error("git: command not found");
+  });
+  // Both variables start empty (invalid), so each test opts in to its source.
+  vi.stubEnv("SCHOLIUM_BUILD_SHA", "");
+  vi.stubEnv("RENDER_GIT_COMMIT", "");
+});
+
+describe("resolveBuildHash", () => {
+  it("uses SCHOLIUM_BUILD_SHA first, lowercased, and never consults git", () => {
+    vi.stubEnv("SCHOLIUM_BUILD_SHA", SHA_FROM_ENV);
+    vi.stubEnv("RENDER_GIT_COMMIT", SHA_FROM_RENDER);
+    git.mockReturnValue(`${SHA_FROM_GIT}\n`);
+
+    expect(resolveBuildHash()).toBe(SHA_FROM_ENV.toLowerCase());
+    expect(git).not.toHaveBeenCalled();
+  });
+
+  it("reads RENDER_GIT_COMMIT before git", () => {
+    vi.stubEnv("RENDER_GIT_COMMIT", SHA_FROM_RENDER);
+    git.mockReturnValue(`${SHA_FROM_GIT}\n`);
+
+    expect(resolveBuildHash()).toBe(SHA_FROM_RENDER.toLowerCase());
+    expect(git).not.toHaveBeenCalled();
+  });
+
+  it("runs git rev-parse HEAD in apps/web with a 2 s timeout and stderr ignored", () => {
+    git.mockReturnValue(`${SHA_FROM_GIT}\n`);
+
+    expect(resolveBuildHash()).toBe(SHA_FROM_GIT);
+    expect(git).toHaveBeenCalledTimes(1);
+    const [command, args, options] = git.mock.calls[0];
+    expect(command).toBe("git");
+    expect(args).toEqual(["rev-parse", "HEAD"]);
+    expect(options).toMatchObject({ cwd: APP_DIR, timeout: 2000 });
+    // stderr is the third stream (stdin, stdout, stderr) and it is discarded.
+    expect((options as { stdio?: unknown[] }).stdio?.[2]).toBe("ignore");
+  });
+
+  it("falls through an invalid SCHOLIUM_BUILD_SHA to RENDER_GIT_COMMIT", () => {
+    for (const invalid of ["main", "", "not-a-sha", "123456", "g".repeat(40), "a".repeat(41)]) {
+      vi.stubEnv("SCHOLIUM_BUILD_SHA", invalid);
+      vi.stubEnv("RENDER_GIT_COMMIT", SHA_FROM_RENDER);
+      expect(resolveBuildHash(), JSON.stringify(invalid)).toBe(SHA_FROM_RENDER);
+    }
+  });
+
+  it("falls through invalid values from both variables to git", () => {
+    vi.stubEnv("SCHOLIUM_BUILD_SHA", "main");
+    vi.stubEnv("RENDER_GIT_COMMIT", "");
+    git.mockReturnValue(`${SHA_FROM_GIT}\n`);
+
+    expect(resolveBuildHash()).toBe(SHA_FROM_GIT);
+  });
+
+  it("returns unknown when every source fails", () => {
+    vi.stubEnv("SCHOLIUM_BUILD_SHA", "main");
+    vi.stubEnv("RENDER_GIT_COMMIT", "");
+    // beforeEach's stub makes git throw, as it does without git or a .git.
+    expect(resolveBuildHash()).toBe("unknown");
+  });
+
+  it("treats a short SHA that git prints with a newline as valid", () => {
+    git.mockReturnValue("ABC1234\n");
+    expect(resolveBuildHash()).toBe("abc1234");
+  });
+});
+
+describe("formatSydneyDateTime", () => {
+  it("uses the AEDT offset in late November", () => {
+    expect(formatSydneyDateTime(new Date("2026-11-29T03:05:03Z"))).toBe("2026-11-29T14:05:03+11:00");
+  });
+
+  it("uses the AEST offset in mid June", () => {
+    expect(formatSydneyDateTime(new Date("2026-06-15T03:05:03Z"))).toBe("2026-06-15T13:05:03+10:00");
+  });
+
+  it("changes offset at the April daylight-saving change", () => {
+    // 2026-04-05 03:00 AEDT → 02:00 AEST: the same wall-clock time, different offset.
+    expect(formatSydneyDateTime(new Date("2026-04-04T15:30:00Z"))).toBe("2026-04-05T02:30:00+11:00");
+    expect(formatSydneyDateTime(new Date("2026-04-04T16:30:00Z"))).toBe("2026-04-05T02:30:00+10:00");
+  });
+
+  it("changes offset at the October daylight-saving change", () => {
+    // 2026-10-04 02:00 AEST → 03:00 AEDT.
+    expect(formatSydneyDateTime(new Date("2026-10-03T15:59:59Z"))).toBe("2026-10-04T01:59:59+10:00");
+    expect(formatSydneyDateTime(new Date("2026-10-03T16:00:00Z"))).toBe("2026-10-04T03:00:00+11:00");
+  });
+});
+
+describe("the build identity the config hands to Next", () => {
+  it("passes both values through nextConfig.env so Next inlines them", () => {
+    expect(nextConfig.env, "next.config.js must define env").toBeTypeOf("object");
+    expect(nextConfig.env!.SCHOLIUM_BUILD_HASH).toMatch(/^([0-9a-f]{7,40}|unknown)$/);
+    expect(nextConfig.env!.SCHOLIUM_BUILD_HASH).toBe(process.env.SCHOLIUM_BUILD_HASH);
+    expect(nextConfig.env!.SCHOLIUM_BUILD_DATETIME).toMatch(
+      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+1[01]:00$/,
+    );
+    expect(nextConfig.env!.SCHOLIUM_BUILD_DATETIME).toBe(process.env.SCHOLIUM_BUILD_DATETIME);
+  });
+
+  it("fixes the pair at load: a value preset by the caller wins and a second load inherits it", async () => {
+    vi.stubEnv("SCHOLIUM_BUILD_SHA", "");
+    vi.stubEnv("RENDER_GIT_COMMIT", "");
+    vi.stubEnv("SCHOLIUM_BUILD_HASH", undefined);
+    vi.stubEnv("SCHOLIUM_BUILD_DATETIME", undefined);
+    git.mockReturnValue(`${SHA_FROM_GIT}\n`);
+
+    vi.resetModules();
+    const first = (await import("./next.config.js")).default;
+    expect(first.env!.SCHOLIUM_BUILD_HASH).toBe(SHA_FROM_GIT);
+    expect(process.env.SCHOLIUM_BUILD_HASH).toBe(SHA_FROM_GIT);
+    const fixedDatetime = first.env!.SCHOLIUM_BUILD_DATETIME;
+
+    // A build worker loads the config again — after the caller preset a hash —
+    // and inherits the first load's pair instead of resolving a new one.
+    vi.stubEnv("SCHOLIUM_BUILD_SHA", SHA_FROM_ENV);
+    vi.resetModules();
+    const second = (await import("./next.config.js")).default;
+    expect(second.env!.SCHOLIUM_BUILD_HASH).toBe(SHA_FROM_GIT);
+    expect(second.env!.SCHOLIUM_BUILD_DATETIME).toBe(fixedDatetime);
   });
 });
