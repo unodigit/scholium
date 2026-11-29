@@ -13,12 +13,15 @@ test writes under its own unique DID instead of assuming an empty table.
 from __future__ import annotations
 
 import uuid
+from urllib.parse import urlencode
 
 import pytest
 from fastapi.testclient import TestClient
 
+from app import db
 from app.main import app
 from app.modules.notifications import ensure_table, notify
+from app.modules.notifications.models import Notification
 from app.security import UNAUTHENTICATED_TYPE, issue_access_token
 
 ensure_table()
@@ -107,6 +110,55 @@ def test_list_round_trips_the_payload():
     response = client.get("/v1/me/notifications", headers=_auth(did))
 
     assert response.json()[0]["payload"] == payload
+
+
+def test_email_verification_notices_serve_no_token_through_either_route():
+    """The stored link proves control of the address; the API must not hand it out.
+
+    The token is what makes a confirmation genuine: whoever holds it can
+    confirm the address without its inbox.  The signed-in owner reads the
+    notice through their own account, so both routes serve the token-free
+    page (the DID alone) instead, while every other payload member and the
+    stored row stay exactly as they were.
+    """
+    did = _did()
+    token = f"v1.{uuid.uuid4().hex}.{uuid.uuid4().hex}"
+    stored_link = f"/verify-email?did={did}&token={token}"
+    notification = notify(
+        did,
+        "email.verify",
+        {
+            "email": "ana@example.org",
+            "link": stored_link,
+            "did": did,
+            "superseded": True,
+        },
+    )
+    expected_link = f"/verify-email?{urlencode({'did': did})}"
+
+    listed = client.get("/v1/me/notifications", headers=_auth(did))
+    assert listed.status_code == 200
+    assert "token=" not in listed.text
+    listed_payload = listed.json()[0]["payload"]
+    assert listed_payload["link"] == expected_link
+    assert "token" not in listed_payload
+    assert listed_payload["email"] == "ana@example.org"
+    assert listed_payload["did"] == did
+    assert listed_payload["superseded"] is True
+
+    read = client.post(f"/v1/me/notifications/{notification.id}/read", headers=_auth(did))
+    assert read.status_code == 200
+    assert "token=" not in read.text
+    read_payload = read.json()["payload"]
+    assert read_payload["link"] == expected_link
+    assert "token" not in read_payload
+    assert read_payload["email"] == "ana@example.org"
+    assert read_payload["superseded"] is True
+
+    # The row keeps the full link: the outgoing email still carries the token.
+    with db.SessionLocal() as session:
+        stored = session.get(Notification, notification.id)
+        assert stored.payload["link"] == stored_link
 
 
 def test_list_only_returns_the_callers_notifications():

@@ -1099,25 +1099,17 @@ def _email_verification(did: str) -> list[dict[str, Any]]:
         logger.debug("could not read %s's profile verification state", did, exc_info=True)
         return []
 
-    link = "/verify-email"
-    try:
-        with db.SessionLocal() as session:
-            row = (
-                session.query(Notification)
-                .filter(Notification.did == did, Notification.kind == "email.verify")
-                .order_by(Notification.id.desc())
-                .first()
-            )
-            payload = row.payload if row is not None and isinstance(row.payload, Mapping) else {}
-        link = _safe_web_link(payload.get("link")) or link
-    except Exception:  # pragma: no cover - the notification is best-effort
-        logger.debug("could not read %s's verification notice", did, exc_info=True)
+    # The stored notice carries the emailed link, token included; the token is
+    # what proves the reader reached the address's inbox.  The dashboard is the
+    # account owner's own page, so it opens the token-free page and asks for a
+    # fresh link there rather than copying the token into an "Open" link.
+    from app.modules.notifications.schemas import email_verification_link
 
     return [
         _item(
             "email_verification",
             "Confirm your email address.",
-            link=link,
+            link=email_verification_link(did),
             status="waiting",
         )
     ]

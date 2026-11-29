@@ -23,6 +23,7 @@ import io
 import uuid
 import zipfile
 from datetime import datetime, timezone
+from urllib.parse import urlencode
 
 from nacl.signing import SigningKey
 from scholium_record_core import (
@@ -515,14 +516,21 @@ def test_an_unverified_email_is_an_action_until_it_is_verified():
         did,
         ProfileData(name="Ana Costa", affiliation="", email="ana@example.org"),
     )
-    link = f"/verify-email?did={did}&token=abc"
-    notify(did, "email.verify", {"email": "ana@example.org", "link": link, "did": did})
+    stored_link = f"/verify-email?did={did}&token=abc"
+    notify(
+        did,
+        "email.verify",
+        {"email": "ana@example.org", "link": stored_link, "did": did},
+    )
 
     items = [
         item for item in _items(did) if item.get("kind") == "email_verification"
     ]
     assert len(items) == 1
-    assert items[0]["link"] == link
+    # The stored notice carries the emailed token; the dashboard must not copy
+    # it, or "Open" would confirm the address without its inbox.
+    assert items[0]["link"] == f"/verify-email?{urlencode({'did': did})}"
+    assert "token=" not in items[0]["link"]
     assert "Confirm your email address" in items[0]["summary"]
 
     with db.SessionLocal() as session:
