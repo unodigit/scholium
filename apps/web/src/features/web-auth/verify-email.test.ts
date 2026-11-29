@@ -37,10 +37,13 @@ describe("parseVerifyEmailLink", () => {
     });
   });
 
-  it("rejects a link that is missing either half", () => {
+  it("reads a DID-only link when the token is missing", () => {
+    expect(parseVerifyEmailLink(`?did=${encodeURIComponent(DID)}`)).toEqual({ did: DID });
+    expect(parseVerifyEmailLink(`?did=${encodeURIComponent(DID)}&token=%20`)).toEqual({ did: DID });
+  });
+
+  it("rejects a link that is missing the DID", () => {
     expect(parseVerifyEmailLink("")).toBeNull();
-    expect(parseVerifyEmailLink(`?did=${encodeURIComponent(DID)}`)).toBeNull();
-    expect(parseVerifyEmailLink(`?did=${encodeURIComponent(DID)}&token=%20`)).toBeNull();
     expect(parseVerifyEmailLink("?token=abc")).toBeNull();
   });
 });

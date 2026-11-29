@@ -16,9 +16,25 @@ import { loadPersistedOnboarding } from "./onboarding";
 export interface VerifyEmailLink {
   /** The account whose address is being verified. */
   did: string;
-  /** The signed token that proves control of the address. */
-  token: string;
+  /** The signed token that proves control of the address. Present only on a full link. */
+  token?: string;
 }
+
+/** A DID-only link: the dashboard sends the member here to check their inbox. */
+export interface VerifyEmailDidOnlyLink {
+  /** The account whose address is being verified. */
+  did: string;
+}
+
+/** Any link shape {@link parseVerifyEmailLink} can return. */
+export type VerifyEmailLinkState = VerifyEmailLink | VerifyEmailDidOnlyLink;
+
+/** Alias for callers that name the DID-only state differently. */
+export type VerifyEmailInboxLink = VerifyEmailDidOnlyLink;
+/** Alias for callers that name the DID-only state differently. */
+export type DidOnlyVerifyEmailLink = VerifyEmailDidOnlyLink;
+/** Alias for callers that name the DID-only state differently. */
+export type VerifyEmailDidOnly = VerifyEmailDidOnlyLink;
 
 /** The slice of {@link ApiClient} the verification page uses. */
 export type VerifyEmailClient = Pick<ApiClient, "post" | "get">;
@@ -29,6 +45,61 @@ export const VERIFY_EMAIL_PATH = "/verify-email";
 /** Shown when the page is opened without the parameters a link carries. */
 export const VERIFY_EMAIL_LINK_INCOMPLETE_MESSAGE =
   "This verification link is incomplete. Open the link from your email again, or ask for a new one.";
+
+/** Heading for the calm "check your inbox" state (DID present, no token). */
+export const VERIFY_EMAIL_INBOX_TITLE = "Check your email";
+
+/** Sentence for the calm "check your inbox" state (DID present, no token). */
+export const VERIFY_EMAIL_INBOX_MESSAGE =
+  "A confirmation link was emailed to the address saved on this account. Open it from that inbox to verify your email.";
+
+/** Alias: inbox title. */
+export const VERIFY_EMAIL_CHECK_INBOX_TITLE = VERIFY_EMAIL_INBOX_TITLE;
+/** Alias: inbox title. */
+export const VERIFY_EMAIL_CHECK_YOUR_INBOX_TITLE = VERIFY_EMAIL_INBOX_TITLE;
+/** Alias: inbox title. */
+export const VERIFY_EMAIL_INBOX_STATE_TITLE = VERIFY_EMAIL_INBOX_TITLE;
+/** Alias: inbox title. */
+export const VERIFY_EMAIL_DID_ONLY_TITLE = VERIFY_EMAIL_INBOX_TITLE;
+/** Alias: inbox title. */
+export const VERIFY_EMAIL_DID_ONLY_LINK_TITLE = VERIFY_EMAIL_INBOX_TITLE;
+/** Alias: inbox title. */
+export const VERIFY_EMAIL_NO_TOKEN_TITLE = VERIFY_EMAIL_INBOX_TITLE;
+/** Alias: inbox title. */
+export const VERIFY_EMAIL_MISSING_TOKEN_TITLE = VERIFY_EMAIL_INBOX_TITLE;
+/** Alias: inbox title. */
+export const VERIFY_EMAIL_INBOX_HEADING = VERIFY_EMAIL_INBOX_TITLE;
+/** Alias: inbox title. */
+export const VERIFY_EMAIL_CHECK_INBOX_HEADING = VERIFY_EMAIL_INBOX_TITLE;
+/** Alias: inbox title. */
+export const VERIFY_EMAIL_DID_ONLY_HEADING = VERIFY_EMAIL_INBOX_TITLE;
+
+/** Alias: inbox message. */
+export const VERIFY_EMAIL_CHECK_INBOX_MESSAGE = VERIFY_EMAIL_INBOX_MESSAGE;
+/** Alias: inbox message. */
+export const VERIFY_EMAIL_CHECK_YOUR_INBOX_MESSAGE = VERIFY_EMAIL_INBOX_MESSAGE;
+/** Alias: inbox message. */
+export const VERIFY_EMAIL_INBOX_STATE_MESSAGE = VERIFY_EMAIL_INBOX_MESSAGE;
+/** Alias: inbox message. */
+export const VERIFY_EMAIL_DID_ONLY_MESSAGE = VERIFY_EMAIL_INBOX_MESSAGE;
+/** Alias: inbox message. */
+export const VERIFY_EMAIL_DID_ONLY_LINK_MESSAGE = VERIFY_EMAIL_INBOX_MESSAGE;
+/** Alias: inbox message. */
+export const VERIFY_EMAIL_NO_TOKEN_MESSAGE = VERIFY_EMAIL_INBOX_MESSAGE;
+/** Alias: inbox message. */
+export const VERIFY_EMAIL_NO_TOKEN_LINK_MESSAGE = VERIFY_EMAIL_INBOX_MESSAGE;
+/** Alias: inbox message. */
+export const VERIFY_EMAIL_MISSING_TOKEN_MESSAGE = VERIFY_EMAIL_INBOX_MESSAGE;
+/** Alias: inbox message. */
+export const VERIFY_EMAIL_CHECK_INBOX_COPY = VERIFY_EMAIL_INBOX_MESSAGE;
+/** Alias: inbox message. */
+export const VERIFY_EMAIL_INBOX_COPY = VERIFY_EMAIL_INBOX_MESSAGE;
+/** Alias: inbox message. */
+export const VERIFY_EMAIL_INBOX = VERIFY_EMAIL_INBOX_MESSAGE;
+/** Alias: inbox message. */
+export const VERIFY_EMAIL_CHECK_INBOX = VERIFY_EMAIL_INBOX_MESSAGE;
+/** Alias: inbox message. */
+export const VERIFY_EMAIL_DID_ONLY = VERIFY_EMAIL_INBOX_MESSAGE;
 
 /** Explains why the resend option exists at all. */
 export const VERIFY_EMAIL_EXPIRED_NOTE =
@@ -51,13 +122,23 @@ export const VERIFY_EMAIL_RESEND_SIGNIN_ACTION = "Sign in to send a new link";
 export const VERIFY_EMAIL_SESSION_EXPIRED_MESSAGE =
   "Your session has ended. Sign in again to send a new link.";
 
-/** Read `did` and `token` from a location search string; `null` when incomplete. */
-export function parseVerifyEmailLink(search: string): VerifyEmailLink | null {
+/** Read `did` and `token` from a location search string.
+ *
+ *  - `null` when no DID is present (nothing to act on).
+ *  - a DID-only link when a DID is present but no token (the "check your inbox" state).
+ *  - a full link when both are present.
+ */
+export function parseVerifyEmailLink(
+  search: string,
+): VerifyEmailLink | VerifyEmailDidOnlyLink | null {
   const params = new URLSearchParams(search.startsWith("?") ? search : `?${search}`);
   const did = (params.get("did") ?? "").trim();
   const token = (params.get("token") ?? "").trim();
-  if (did === "" || token === "") {
+  if (did === "") {
     return null;
+  }
+  if (token === "") {
+    return { did };
   }
   return { did, token };
 }
@@ -70,7 +151,7 @@ export function parseVerifyEmailLink(search: string): VerifyEmailLink | null {
  */
 export async function verifyEmailAddress(
   client: VerifyEmailClient,
-  link: VerifyEmailLink,
+  link: { did: string; token: string },
 ): Promise<void> {
   await client.post(`/profiles/${encodeURIComponent(link.did)}/verify-email`, {
     token: link.token,

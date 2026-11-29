@@ -21,6 +21,8 @@ import { apiClient } from "../../lib/api";
 
 import {
   VERIFY_EMAIL_EXPIRED_NOTE,
+  VERIFY_EMAIL_INBOX_MESSAGE,
+  VERIFY_EMAIL_INBOX_TITLE,
   VERIFY_EMAIL_LINK_INCOMPLETE_MESSAGE,
   VERIFY_EMAIL_RESEND_ACTION,
   VERIFY_EMAIL_RESEND_SIGNIN_ACTION,
@@ -43,6 +45,7 @@ import {
 /** What the page knows about the link it was opened with. */
 type Phase =
   | { kind: "checking" }
+  | { kind: "inbox" }
   | { kind: "verified" }
   | { kind: "failed"; failure: VerifyEmailFailure; canRetry: boolean };
 
@@ -56,6 +59,12 @@ const COPY = {
     message: "Confirming the email address saved on this Scholium account.",
     glyph: "•",
     tone: "checking",
+  },
+  inbox: {
+    title: VERIFY_EMAIL_INBOX_TITLE,
+    message: VERIFY_EMAIL_INBOX_MESSAGE,
+    glyph: "✉",
+    tone: "inbox",
   },
   verified: {
     title: "Email verified",
@@ -84,7 +93,7 @@ export function VerifyEmailForm() {
   const headingRef = useRef<HTMLHeadingElement>(null);
   const startedRef = useRef(false);
 
-  const runVerify = useCallback(async (target: VerifyEmailLink) => {
+  const runVerify = useCallback(async (target: { did: string; token: string }) => {
     setPhase({ kind: "checking" });
     try {
       await verifyEmailAddress(apiClient, target);
@@ -128,7 +137,15 @@ export function VerifyEmailForm() {
     // Name the account as the reader knows it, not by its DID. Best-effort:
     // a profile that cannot be read leaves the DID on screen.
     void loadVerifyEmailAccountName(apiClient, parsed.did).then(setAccountName);
-    void runVerify(parsed);
+
+    // A DID-only link (dashboard "Email verification") is a calm "check your
+    // inbox" state: no POST, just a resend control.
+    if (!("token" in parsed) || !parsed.token) {
+      setPhase({ kind: "inbox" });
+      return;
+    }
+
+    void runVerify(parsed as { did: string; token: string });
   }, [runVerify]);
 
   // Announce the result from the heading once it is known.
@@ -202,6 +219,50 @@ export function VerifyEmailForm() {
         </p>
       ) : null}
 
+      {phase.kind === "inbox" ? (
+        <div className="we-actions">
+          <div className="we-resend">
+            {resendState === "sent" ? (
+              <p className="we-note" role="status">
+                {VERIFY_EMAIL_RESENT_MESSAGE}
+              </p>
+            ) : resendNeedsSignIn ? (
+              <>
+                <p className="we-note" role="status">
+                  {VERIFY_EMAIL_SESSION_EXPIRED_MESSAGE}
+                </p>
+                <Link className="wa-button" href="/signin">
+                  {VERIFY_EMAIL_RESEND_SIGNIN_ACTION}
+                </Link>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="wa-button"
+                  onClick={() => void resend()}
+                  disabled={resendState === "sending"}
+                >
+                  {resendState === "sending"
+                    ? VERIFY_EMAIL_RESENDING
+                    : VERIFY_EMAIL_RESEND_ACTION}
+                </button>
+                {resendState === "failed" && resendMessage ? (
+                  <p className="we-note we-failure" role="alert">
+                    {resendMessage}
+                  </p>
+                ) : null}
+              </>
+            )}
+          </div>
+          <p className="wa-meta">
+            <Link className="wa-link" href="/">
+              Go to Scholium
+            </Link>
+          </p>
+        </div>
+      ) : null}
+
       {phase.kind === "verified" ? (
         <div className="we-actions">
           <Link className="wa-button" href={verifyEmailContinueHref(onboarded)}>
@@ -228,8 +289,8 @@ export function VerifyEmailForm() {
               type="button"
               className="wa-button"
               onClick={() => {
-                if (link !== null) {
-                  void runVerify(link);
+                if (link !== null && link.token) {
+                  void runVerify({ did: link.did, token: link.token });
                 }
               }}
             >
@@ -318,6 +379,7 @@ const STYLES = `
 }
 .we-status--verified { background: rgba(52, 152, 88, 0.14); color: #217a43; }
 .we-status--failed { background: rgba(179, 49, 43, 0.12); color: var(--wa-critical); }
+.we-status--inbox { background: rgba(47, 75, 160, 0.12); color: var(--wa-accent); }
 .we-account {
   margin: 0 0 20px;
   font-size: 13px;
