@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Prod round 2: F8 of the prod e2e sweep (.claw-forge/journeys/prod/_findings.md, found 2026-11-30 while cleaning up the test
+  accounts on dev.scholium.fyi). docs/handbook/02-your-account.md promises that erasing a profile destroys "your name,
+  affiliation and email" and that the name is replaced by a short form of the DID wherever it appears. The profile blob is
+  shredded, but copies of the address and the name stored in notification payloads survive.
+  Decisions (recorded here):
+  D1  Erasing a profile removes the member's address and name from every notification Scholium stores:
+      (a) the member's own email.verify notifications are deleted: the erased address is their whole subject, and the
+          link's signed token encodes it;
+      (b) on every other notification addressed to the member, the payload keys the emailer reads as an address (email,
+          to, recipient, recipient_email, address; emailer._ADDRESS_KEYS) are removed, and every other key is kept so
+          the notice still works in the app;
+      (c) on every recovery.request notification whose payload account_did is the member (their own and each
+          guardian's), account_name and name become null; the web already reads the live profile for the name.
+      Notifications about other members are untouched.
+  D2  The in-process outbox (emailer._outbox, a bounded debug ring) drops the entries whose did is the member: they hold
+      the address and the rendered body with the link.
+  D3  The scrub runs inside erase_profile before the ledger step, so it also happens on a node with no signing key (prod
+      has none today, F2), and it is idempotent: erasing twice is fine. An error while scrubbing is not swallowed: it
+      propagates (DELETE /v1/profiles/{did} answers 5xx) and a retry finishes the job.
+-->
+<bug_spec>
+
+  <bug index="1" shape="core" severity="high"
+       touches_files="apps/api/src/app/modules/profiles/service.py,apps/api/src/app/modules/notifications/service.py,apps/api/src/app/modules/notifications/emailer.py,apps/api/src/app/modules/notifications/__init__.py"
+       creates="apps/api/src/app/modules/profiles/tests/test_erasure_scrubs_notifications.py">
+    <title>Erasing a profile leaves the member's email address (and the signed confirmation link) in their notifications</title>
+    <symptoms>profiles/service.py erase_profile (~L203-256) deletes the ProfileKey and the ProfileEmailVerification row and appends erasure.request, but never touches the notifications table. send_verification_email (~L339) stores {"email", "link", "did"} in each email.verify notification (the link's token encodes the address), notifications/consent.py (~L166-168) stores the author's address as payload["email"] on consent.request, and recovery/opening.py (~L279-297, ~L313-318) stores the account's name as account_name/name (owner and guardians) plus the owner's address as payload["email"] on recovery.request. All survive erasure. The erased member can still read their old address through GET /v1/me/notifications. On dev.scholium.fyi on 2026-11-30, after erase_profile for the two test members, 3 email.verify rows still held "repro-f6@example.org" / "recheck-r1@example.org" and the token link; a scan of every text column found no other copy. The in-process outbox (emailer.log_to_outbox) also keeps "to" and the body for up to 100 messages. erase_profile returns early when the node has no signing key (~L237-243), which is prod's state today.</symptoms>
+    <reproduction_steps>Save a profile with an email for a DID (PUT /v1/profiles/{did}, which sends email.verify); DELETE /v1/profiles/{did} (or call erase_profile); read GET /v1/me/notifications as that DID, or query notifications WHERE did = the DID: the email.verify payload still has the address and the token link</reproduction_steps>
+    <expected>Per D1-D3: after erase_profile(did), with or without a node signing key, no notifications row holds the member's address: their email.verify rows are gone; their other rows have no email/to/recipient/recipient_email/address key and keep every other key unchanged; every recovery.request row (any recipient) whose payload account_did equals did has account_name and name null; rows about other DIDs are byte-for-byte unchanged; the in-process outbox holds no entry whose did is the member; erasing twice succeeds. Tests in the new apps/api/src/app/modules/profiles/tests/test_erasure_scrubs_notifications.py: (1) save a profile with an email, erase, then GET /v1/me/notifications as the owner returns no email.verify item and its JSON contains neither the address nor "token="; (2) a consent.request notification for the member carrying "email" keeps paper_cid, version_cid and link but loses "email" after erasure; (3) recovery.request notifications to the owner and to a guardian with account_did = the member have account_name and name null, while a guardian's recovery.request about a different account keeps its name; (4) another member's email.verify notification is untouched; (5) with ledger.node_signing_key patched to return None the scrub still happens; (6) log_to_outbox entries for the member are gone and another DID's entry stays; (7) a second erase_profile call succeeds. The existing profiles, notifications, recovery and erasure-record tests still pass</expected>
+    <actual>"Erase my profile" says the email is erased, but the address stays readable in the member's own notifications (and in RAM in the outbox), and their name stays in recovery notices</actual>
+    <constraints>Do not change the erasure.request record, the crypto-shred of the profile blob, notify(), the email templates or what other modules store in new notifications. Do not delete notifications other than the member's own email.verify ones. No schema migration: payload is the existing JSON column (assign a new dict so the change is persisted).</constraints>
+  </bug>
+
+</bug_spec>
