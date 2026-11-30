@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Prod round 5: L2 (.claw-forge/journeys/prod/_findings.md), found 2026-11-30 while verifying L1 on dev.scholium.fyi; the same
+  on prod.
+  Decisions (recorded here):
+  D1  A category page exists for every category the node offers anywhere: the nav's launch set (DEFAULT_CATEGORIES:
+      cs.AI, cs.LG, cs.MA) and the submit form's taxonomy (features/submit/details.ts CATEGORIES, which includes every
+      onboarding choice: cs.CL, cs.CR, stat.ML ...). With no papers such a page shows its honest empty state (200),
+      not a 404. The nav label wins where both name a category; otherwise the submit form's name is the label.
+  D2  The nav Categories menu, the sitemap and the feed's category filter keep the launch set (unchanged), so empty
+      categories are not advertised to crawlers or crowd the menu.
+  D3  A code neither list names and no paper is filed under (an invented or mistyped URL such as /c/xx.FAKE) still
+      answers 404, as today.
+-->
+<bug_spec>
+
+  <bug index="1" shape="core" severity="low"
+       touches_files="apps/web/src/features/feed/category.ts,apps/web/src/features/feed/category.test.ts,apps/web/src/features/feed/category-route.test.tsx">
+    <title>Categories offered in onboarding and on the submit form (cs.CL, cs.CR, stat.ML ...) have no category page: /c/{category} answers 404 until a paper is filed there</title>
+    <symptoms>app/(feed)/c/[category]/page.tsx isInventedCategory (~L46-50) answers 404 when categoryLabel(category) is null and the listing is empty; features/feed/category.ts categoryLabel (~L45-50) only knows DEFAULT_CATEGORIES (cs.AI, cs.LG, cs.MA; components/nav/categories.ts). But onboarding offers ONBOARDING_CATEGORY_CHOICES = cs.AI, cs.CL, cs.CR, cs.LG, cs.MA, stat.ML (features/web-auth/onboarding.ts ~L658) and the submit form offers the CATEGORIES of features/submit/details.ts (~L90-159: cs.CL, cs.CR, cs.CV, cs.HC, cs.IR, cs.SE, stat.ML, stat.ME, stat.TH, math.*, physics.* ...). On 2026-11-30, /c/cs.CL, /c/cs.CR and /c/stat.ML answered 404 on dev.scholium.fyi and on prod while cs.AI/cs.LG/cs.MA answered 200; a dev member who followed stat.ML in onboarding could not open its page (and so could not unfollow it there; /me links each follow to /c/{category})</symptoms>
+    <reproduction_steps>On a node with no paper in stat.ML: GET /c/stat.ML (404); in onboarding pick stat.ML, then follow the link to it from /me</reproduction_steps>
+    <expected>Per D1-D3: categoryLabel with its default taxonomy returns the nav label for cs.AI, cs.LG, cs.MA (unchanged, e.g. "Artificial Intelligence") and the submit form's name for every other category in features/submit/details.ts CATEGORIES (e.g. categoryLabel("cs.CL") is "Computation and language", categoryLabel("stat.ML") is "Machine learning"); it still returns null for codes in neither list (astro-ph.HE, xx.FAKE). Passing an explicit taxonomy argument keeps working as today. Consequently /c/cs.CL, /c/cs.CR and /c/stat.ML with no papers render the empty category page (heading, label, Atom link, follow control, "no papers" state) and their title is "cs.CL · Computation and language"; /c/xx.FAKE with no papers is still not found; DEFAULT_CATEGORIES, the nav menu, the sitemap and the feed filter are unchanged. Tests: category.test.ts checks the labels above, null for astro-ph.HE and xx.FAKE, and that every id in ONBOARDING_CATEGORY_CHOICES (features/web-auth) and in the submit CATEGORIES has a label; category-route.test.tsx renders /c/stat.ML with an empty listing as the empty category page (not notFound) titled "stat.ML · Machine learning", and keeps the existing xx.FAKE not-found and astro-ph.HE tests passing</expected>
+    <actual>Following a category the app itself offered leads to "We couldn't find that page."</actual>
+    <constraints>Do not change DEFAULT_CATEGORIES, the nav, the sitemap, the feed filter, the onboarding choices, the submit taxonomy or the 404 for invented codes. Import the submit taxonomy from features/submit/details.ts (it imports nothing, so no cycle); no new runtime dependency.</constraints>
+  </bug>
+
+</bug_spec>
