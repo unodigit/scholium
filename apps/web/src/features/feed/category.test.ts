@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 
+import { DEFAULT_CATEGORIES } from "../../components/nav/categories";
+import { CATEGORIES as SUBMIT_CATEGORIES } from "../submit/details";
+import { ONBOARDING_CATEGORY_CHOICES } from "../web-auth/onboarding";
 import {
   CATEGORY_MAX_CHARS,
   categoryDescription,
@@ -39,6 +42,44 @@ describe("category labels", () => {
   it("names a launch category and falls back to the id otherwise", () => {
     expect(categoryLabel("cs.AI")).toBe("Artificial Intelligence");
     expect(categoryLabel("astro-ph.HE")).toBeNull();
+  });
+
+  it("keeps the nav label for every launch category", () => {
+    expect(categoryLabel("cs.AI")).toBe("Artificial Intelligence");
+    expect(categoryLabel("cs.LG")).toBe("Machine Learning");
+    expect(categoryLabel("cs.MA")).toBe("Multiagent Systems");
+  });
+
+  it("names a category the submit form offers with the submit form's name", () => {
+    // These are offered in onboarding and on the submit form, so they must
+    // resolve to a real category page even before a paper is filed there.
+    expect(categoryLabel("cs.CL")).toBe("Computation and language");
+    expect(categoryLabel("cs.CR")).toBe("Cryptography and security");
+    expect(categoryLabel("stat.ML")).toBe("Machine learning");
+  });
+
+  it("returns null for a code neither taxonomy names", () => {
+    expect(categoryLabel("astro-ph.HE")).toBeNull();
+    expect(categoryLabel("xx.FAKE")).toBeNull();
+  });
+
+  it("names every category onboarding offers", () => {
+    for (const id of ONBOARDING_CATEGORY_CHOICES) {
+      expect(categoryLabel(id), id).not.toBeNull();
+    }
+  });
+
+  it("names every category the submit form offers", () => {
+    for (const entry of SUBMIT_CATEGORIES) {
+      expect(categoryLabel(entry.id), entry.id).not.toBeNull();
+    }
+  });
+
+  it("uses an explicit taxonomy exactly as given", () => {
+    expect(categoryLabel("cs.CL", DEFAULT_CATEGORIES)).toBeNull();
+    expect(
+      categoryLabel("cs.CL", [{ id: "cs.CL", label: "Chosen label" }]),
+    ).toBe("Chosen label");
   });
 
   it("writes the lede and the description from the taxonomy", () => {

@@ -160,6 +160,28 @@ describe("category route (server render)", () => {
     );
   });
 
+  it("renders a category the submit form offers even with no papers", async () => {
+    stubApi({ items: [], nextCursor: null });
+
+    // stat.ML is offered in onboarding and on the submit form, so following it
+    // must land on its empty category page, never the not-found page.
+    const html = await render("stat.ML");
+
+    expect(html).toMatch(/<h1[^>]*class="fd-category-title"[^>]*>stat\.ML<\/h1>/);
+    expect(html).toContain("Machine learning");
+    expect(html).toContain("No papers are listed in stat.ML yet.");
+    expect(html).toContain("Atom feed");
+    expect(html).toContain("Follow");
+  });
+
+  it("titles an offered category with its label, not a 404", async () => {
+    stubApi({ items: [], nextCursor: null });
+
+    const metadata = await generateMetadata({ params: params("stat.ML") });
+
+    expect(metadata.title).toBe("stat.ML · Machine learning");
+  });
+
   it("still shows a category the taxonomy does not name when it has papers", async () => {
     stubApi({
       items: [{ ...ITEM, categories: ["astro-ph.HE"] }],

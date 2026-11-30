@@ -15,8 +15,27 @@ import {
   DEFAULT_CATEGORIES,
   type NavCategory,
 } from "../../components/nav/categories";
+import { CATEGORIES as SUBMIT_CATEGORIES } from "../submit/details";
 import { resolveApiBaseUrl } from "../../lib/api";
 import { categoryPath, type FeedState } from "./feed";
+
+/**
+ * The submit form's taxonomy, expressed as nav-style entries so the default
+ * category taxonomy can fall back to it. The nav's three launch categories
+ * keep precedence (their capitalized labels win over the submit form's
+ * lowercase names).
+ */
+const SUBMIT_TAXONOMY: readonly NavCategory[] = SUBMIT_CATEGORIES.map(
+  (entry) => ({ id: entry.id, label: entry.name }),
+);
+
+/** The default taxonomy: nav launch categories first, then the submit form's. */
+const DEFAULT_TAXONOMY: readonly NavCategory[] = [
+  ...DEFAULT_CATEGORIES,
+  ...SUBMIT_TAXONOMY.filter(
+    (entry) => !DEFAULT_CATEGORIES.some((known) => known.id === entry.id),
+  ),
+];
 
 /** The longest category the API accepts (`GET /v1/feeds/{category}` and the listing). */
 export const CATEGORY_MAX_CHARS = 64;
@@ -44,15 +63,16 @@ export function normalizeCategory(raw: CategoryParamInput): string {
 /** The human name of a category (`Artificial Intelligence`), or `null` when unknown. */
 export function categoryLabel(
   category: string,
-  taxonomy: readonly NavCategory[] = DEFAULT_CATEGORIES,
+  taxonomy?: readonly NavCategory[],
 ): string | null {
-  return taxonomy.find((entry) => entry.id === category)?.label ?? null;
+  const list = taxonomy ?? DEFAULT_TAXONOMY;
+  return list.find((entry) => entry.id === category)?.label ?? null;
 }
 
 /** What the category's lede says about it. */
 export function categoryLede(
   category: string,
-  taxonomy: readonly NavCategory[] = DEFAULT_CATEGORIES,
+  taxonomy?: readonly NavCategory[],
 ): string {
   const label = categoryLabel(category, taxonomy);
   return label === null
@@ -63,7 +83,7 @@ export function categoryLede(
 /** The page's `<title>` and social description. */
 export function categoryDescription(
   category: string,
-  taxonomy: readonly NavCategory[] = DEFAULT_CATEGORIES,
+  taxonomy?: readonly NavCategory[],
 ): string {
   const label = categoryLabel(category, taxonomy);
   return label === null
