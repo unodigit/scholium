@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Prod round 4: L1 of the prod e2e sweeps (.claw-forge/journeys/prod/_findings.md; p06 round 1 and round 2, 2026-11-29/30).
+  Decisions (recorded here):
+  D1  The empty Following view (no category filter) depends on whether the member follows anything:
+      follows none  -> "You don't follow any categories yet. Open a category and choose Follow." with the existing
+                       "Open cs.AI" action (DEFAULT_CATEGORIES[0], /c/cs.AI);
+      follows some  -> "No papers from the categories you follow yet." with "See the latest papers" (the latest tab),
+                       the nearest wider view (docs/design.md section 7: one sentence, one way forward);
+      not known     -> (the follows could not be read) the same as "follows some", so nobody is told to do what they
+                       have already done.
+  D2  The follows are read in the browser with the existing loadFollowedCategories (GET /v1/me/follows, exported from
+      features/dashboard), only for a signed-in member on the Following tab, as the list itself is. Empty views of
+      other tabs and of a chosen category are unchanged.
+-->
+<bug_spec>
+
+  <bug index="1" shape="core" severity="low"
+       touches_files="apps/web/src/features/feed/feed.ts,apps/web/src/features/feed/feed-page.tsx,apps/web/src/features/feed/feed.test.ts,apps/web/src/features/feed/feed-page.test.tsx">
+    <title>The empty Following tab tells a member who already follows categories to "Open a category and choose Follow"</title>
+    <symptoms>feed.ts emptyFeedSentence (~L700-712) returns "No papers from the categories you follow yet. Open a category and choose Follow." for the following tab with no category, whatever the member follows; feed-page.tsx EmptyView (~L580-592) pairs it with "Open cs.AI". The feed page never reads the member's follows. On prod (2026-11-29 and 2026-11-30, journeys p06) a member following cs.AI and cs.LG opened /papers → Following and was told to choose Follow. Evidence: .claw-forge/journeys/prod/screenshots/r2/p06-follow-and-saved-search/03-following-tab.png</symptoms>
+    <reproduction_steps>Sign in; follow cs.LG on /c/cs.LG; open /papers and choose the Following tab on a node with no papers in cs.LG</reproduction_steps>
+    <expected>Per D1/D2: emptyFeedSentence takes the number of followed categories as an optional second argument (undefined or null = not known); for tab following without a category it returns "You don't follow any categories yet. Open a category and choose Follow." for 0 and "No papers from the categories you follow yet." otherwise; every other tab and a chosen category give exactly today's sentences. FeedPage reads the follows with loadFollowedCategories (an injectable prop, as load is, so tests pass a stub) when a signed-in member is on the Following tab, and its empty view shows "Open cs.AI" (href /c/cs.AI) only for 0 follows and "See the latest papers" (switching to the latest tab) otherwise; a failed follows read counts as not known. Tests: feed.test.ts covers 0, 2 and not-known follows for the following tab and keeps the existing cases; feed-page.test.tsx renders an empty Following tab with follows ["cs.LG"] (no "choose Follow", a "See the latest papers" link to the latest tab), with follows [] ("You don't follow any categories yet", "Open cs.AI" → /c/cs.AI), and with a follows loader that rejects (no "choose Follow"); the existing test "points an empty Following tab at a category to follow" is updated to pass follows []</expected>
+    <actual>A member who follows categories is told to go and follow one</actual>
+    <constraints>Do not change the Following list request, the sign-in prompt for signed-out visitors, the other tabs' empty views, the category filter's empty view or the follow toggle. No new API endpoint.</constraints>
+  </bug>
+
+</bug_spec>
