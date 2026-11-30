@@ -199,6 +199,14 @@ def read_profile(did: str) -> Optional[ProfileData]:
     )
 
 
+def _now() -> datetime:
+    """Current UTC time, indirection so tests can freeze the clock."""
+    try:
+        return datetime.now(timezone.utc)
+    except TypeError:
+        return datetime.now()
+
+
 def erase_profile(did: str) -> None:
     """Crypto-shred ``did``'s profile and record the erasure on the event log.
 
@@ -237,8 +245,6 @@ def erase_profile(did: str) -> None:
     notifications.scrub_notifications_for_did(did)
     notifications.scrub_outbox_for_did(did)
 
-    from .views import ERASURE_RECORD_TYPE
-
     from app.modules import ledger
 
     key = ledger.node_signing_key()
@@ -250,20 +256,35 @@ def erase_profile(did: str) -> None:
         )
         return
 
-    ledger.append(
-        sign_record(
-            {
-                "v": 1,
-                "type": ERASURE_RECORD_TYPE,
-                "author": did_key_from_signing_key(key),
-                "created": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                "prev": None,
-                "body": {"subject": did, "basis": "data-subject-request"},
-                "proofs": [],
-            },
-            key,
-        )
+    from .views import ERASURE_RECORD_TYPE
+
+    record = sign_record(
+        {
+            "v": 1,
+            "type": ERASURE_RECORD_TYPE,
+            "author": did_key_from_signing_key(key),
+            "created": _now().strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "prev": None,
+            "body": {"subject": did, "basis": "data-subject-request"},
+            "proofs": [],
+        },
+        key,
     )
+    record_cid = record["id"]
+
+    # D1: a repeat erasure in the same second builds a byte-identical record
+    # (same CID).  It is already recorded, so do not append a duplicate --
+    # the append-only log would reject it with IntegrityError.
+    if ledger.entry_by_cid(record_cid) is not None:
+        return
+
+    try:
+        ledger.append(record)
+    except IntegrityError:
+        # Covers two concurrent requests racing past the check above.
+        if ledger.entry_by_cid(record_cid) is not None:
+            return
+        raise
 
 
 # --------------------------------------------------------------------------- #

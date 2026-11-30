@@ -27,6 +27,7 @@ import os
 import subprocess
 import sys
 import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -43,11 +44,13 @@ from scholium_record_core import (
 )
 from scholium_record_core.verify import record_problem
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 from app import db
 from app.modules import ledger
 from app.modules.ledger.models import EventLog
-from app.modules.profiles import read_profile
+from app.modules.profiles import erase_profile, read_profile
+from app.modules.profiles import service as profiles_service
 
 PROFILE = {
     "name": "Ada Lovelace",
@@ -77,6 +80,30 @@ def no_node_key(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(
         "app.modules.ledger.origin.settings.NODE_KEY_PATH", str(tmp_path / "missing.key")
     )
+
+
+class _FrozenClock:
+    """Stand-in for the ``datetime`` class whose ``now()`` is fixed.
+
+    ``erase_profile`` stamps the record ``created`` field with
+    ``datetime.now(...)``, so patching the module's ``datetime`` freezes the
+    erasure record's timestamp and, with it, its CID.
+    """
+
+    def __init__(self, instant: datetime) -> None:
+        self.instant = instant
+
+    def now(self, tz: timezone | None = None) -> datetime:
+        if tz is None:
+            return self.instant.replace(tzinfo=None)
+        return self.instant.astimezone(tz)
+
+
+def _freeze(monkeypatch, instant: datetime) -> _FrozenClock:
+    """Make ``erase_profile`` stamp ``instant``; move it to advance the clock."""
+    clock = _FrozenClock(instant)
+    monkeypatch.setattr(profiles_service, "datetime", clock)
+    return clock
 
 
 def _erasure_entries() -> list[EventLog]:
@@ -225,6 +252,64 @@ def test_a_node_erasure_naming_someone_else_erases_nothing(client, did, auth, no
     ledger.append(_node_erasure(node_key, other))
 
     assert _erased_view(client, did)["erased"] is False
+
+
+# --- a repeat erasure in the same second ----------------------------------------
+#
+# The erasure record carries ``created`` to the second, so two erasures of one
+# DID within the same second sign byte-identical records with the same CID.
+# Appending the second one hits the append-only log and raised IntegrityError,
+# so a double-click on "Erase my profile" answered 500 after the first erasure
+# had fully succeeded.  The repeat is the same request, so it must answer 202
+# and leave one record.
+
+
+def test_a_repeat_erasure_in_the_same_second_answers_202_and_appends_one_record(
+    client, did, auth, node_key, monkeypatch
+):
+    _freeze(monkeypatch, datetime(2026, 11, 30, 12, 0, 0, tzinfo=timezone.utc))
+
+    assert client.put(f"/v1/profiles/{did}", json=PROFILE, headers=auth(did)).status_code == 200
+    assert client.delete(f"/v1/profiles/{did}", headers=auth(did)).status_code == 202
+    assert client.delete(f"/v1/profiles/{did}", headers=auth(did)).status_code == 202
+
+    entries = _naming(did)
+    assert len(entries) == 1, f"expected one erasure.request for the DID, got {len(entries)}"
+    assert entries[0].record_type == ERASURE
+    assert (entries[0].body or {}).get("subject") == did
+
+
+def test_erases_a_second_apart_append_two_records(client, did, auth, node_key, monkeypatch):
+    """A different ``created`` is a different record; both are appended."""
+    first = datetime(2026, 11, 30, 12, 0, 0, tzinfo=timezone.utc)
+    clock = _freeze(monkeypatch, first)
+
+    assert client.put(f"/v1/profiles/{did}", json=PROFILE, headers=auth(did)).status_code == 200
+    assert client.delete(f"/v1/profiles/{did}", headers=auth(did)).status_code == 202
+    clock.instant = first + timedelta(seconds=1)
+    assert client.delete(f"/v1/profiles/{did}", headers=auth(did)).status_code == 202
+
+    entries = _naming(did)
+    assert len(entries) == 2
+    assert {_stored_record(entry)["created"] for entry in entries} == {
+        "2026-11-30T12:00:00Z",
+        "2026-11-30T12:00:01Z",
+    }
+
+
+def test_an_append_failure_for_a_record_not_in_the_log_still_raises(
+    client, did, auth, node_key, monkeypatch
+):
+    """Only the duplicate-CID case is absorbed; any other append failure propagates."""
+
+    def _reject(envelope, **kwargs):
+        raise IntegrityError(ledger.REPLACE_REJECTED, None, Exception("rejected"))
+
+    assert client.put(f"/v1/profiles/{did}", json=PROFILE, headers=auth(did)).status_code == 200
+    monkeypatch.setattr(ledger, "append", _reject)
+
+    with pytest.raises(IntegrityError):
+        erase_profile(did)
 
 
 # --- a node with no signing key -------------------------------------------------
