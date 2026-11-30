@@ -8,7 +8,6 @@ import logging
 import re
 from datetime import datetime, timedelta, timezone
 from secrets import token_urlsafe
-from typing import TYPE_CHECKING
 from urllib.parse import urlencode, urlsplit
 
 import httpx
@@ -28,9 +27,6 @@ from .cookies import set_refresh_cookie
 from .models import Account, EmailSignIn, ensure_account_table, ensure_email_signins_table
 from .service import issue_refresh_token
 from .verify import ACCESS_TOKEN_EXPIRES_IN, VERIFY_FAILED_TYPE, VerifyResponse
-
-if TYPE_CHECKING:
-    from app.modules.notifications.emailer import Email
 
 router = APIRouter(prefix="/auth/email", tags=["auth"])
 logger = logging.getLogger(__name__)
@@ -95,42 +91,9 @@ def _reserve_link(email_hash: str, token_hash: str, now: datetime) -> bool:
     return True
 
 
-def _deliver(message: Email) -> None:
-    from app.modules.notifications.emailer import send_email
-
-    if settings.BREVO_API_KEY:
-        response = httpx.post(
-            "https://api.brevo.com/v3/smtp/email",
-            headers={"api-key": settings.BREVO_API_KEY},
-            json={
-                "sender": {"email": message.from_addr},
-                "to": [{"email": message.to}],
-                "subject": message.subject,
-                "textContent": message.body,
-            },
-            timeout=10,
-        )
-        response.raise_for_status()
-    elif settings.RESEND_API_KEY:
-        response = httpx.post(
-            "https://api.resend.com/emails",
-            headers={"Authorization": f"Bearer {settings.RESEND_API_KEY}"},
-            json={
-                "from": message.from_addr,
-                "to": [message.to],
-                "subject": message.subject,
-                "text": message.body,
-            },
-            timeout=10,
-        )
-        response.raise_for_status()
-    else:
-        send_email(message, settings.SMTP_URL, timeout=10)
-
-
 @router.post("/start", status_code=202)
 def start_email_signin(body: EmailStart, response: Response) -> dict[str, str]:
-    from app.modules.notifications.emailer import Email
+    from app.modules.notifications.emailer import Email, deliver_email
 
     email = body.email.strip().lower()
     if not EMAIL.fullmatch(email):
@@ -150,7 +113,7 @@ def start_email_signin(body: EmailStart, response: Response) -> dict[str, str]:
         # Fragments stay out of request URLs and server access logs.
         link = f"{origin}/signin/email#{urlencode({'token': token})}"
         try:
-            _deliver(Email(
+            deliver_email(Email(
                 to=email,
                 from_addr=settings.SMTP_FROM,
                 subject="Your Scholium sign-in link",

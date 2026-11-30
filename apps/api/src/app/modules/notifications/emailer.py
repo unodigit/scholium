@@ -29,10 +29,12 @@ import logging
 import smtplib
 import threading
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from email.message import EmailMessage
 from typing import Any, Mapping, Optional
 from urllib.parse import parse_qs, unquote, urlparse
+
+import httpx
 
 from app.settings import settings
 
@@ -362,3 +364,43 @@ def send_email(email: Email, smtp_url: str, *, timeout: float | None = None) -> 
             server.quit()
         except Exception:  # pragma: no cover - best-effort cleanup
             pass
+
+
+def email_delivery_configured() -> bool:
+    return bool(settings.BREVO_API_KEY or settings.RESEND_API_KEY or settings.SMTP_URL.strip())
+
+
+def deliver_email(message: Email) -> None:
+    """Send through the configured HTTPS provider or the bounded SMTP transport."""
+    if settings.SMTP_FROM and settings.SMTP_FROM != message.from_addr:
+        message = replace(message, from_addr=settings.SMTP_FROM, message=None)
+
+    if settings.BREVO_API_KEY:
+        response = httpx.post(
+            "https://api.brevo.com/v3/smtp/email",
+            headers={"api-key": settings.BREVO_API_KEY},
+            json={
+                "sender": {"email": message.from_addr},
+                "to": [{"email": message.to}],
+                "subject": message.subject,
+                **({"htmlContent": message.html} if message.html else {"textContent": message.body}),
+            },
+            timeout=10,
+        )
+        response.raise_for_status()
+    elif settings.RESEND_API_KEY:
+        response = httpx.post(
+            "https://api.resend.com/emails",
+            headers={"Authorization": f"Bearer {settings.RESEND_API_KEY}"},
+            json={
+                "from": message.from_addr,
+                "to": [message.to],
+                "subject": message.subject,
+                "text": message.body,
+                **({"html": message.html} if message.html else {}),
+            },
+            timeout=10,
+        )
+        response.raise_for_status()
+    else:
+        send_email(message, settings.SMTP_URL)

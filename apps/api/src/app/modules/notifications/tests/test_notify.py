@@ -494,3 +494,31 @@ def test_brevo_port_override_keeps_credentials_and_uses_starttls(monkeypatch):
     assert (config.port, config.use_ssl, config.starttls) == (2525, False, True)
     assert (config.username, config.password) == ("user", "p@ss")
     assert parse_smtp_url("smtp://example.org:587").port == 587
+
+
+def test_profile_verification_notification_uses_brevo(monkeypatch, dids):
+    from app.modules.notifications import emailer
+
+    alice, _ = dids
+    monkeypatch.setattr(settings, "BREVO_API_KEY", "test-brevo-key")
+    monkeypatch.setattr(settings, "SMTP_FROM", "sender@example.test")
+    delivered = []
+
+    def post(url, **options):
+        delivered.append((url, options["json"], options["timeout"]))
+        return emailer.httpx.Response(201, request=emailer.httpx.Request("POST", url))
+
+    monkeypatch.setattr(emailer.httpx, "post", post)
+    notify(alice, "email.verify", {
+        "email": "alice@example.test",
+        "link": "https://scholium.example.test/verify-email?token=test-token",
+    })
+
+    [(url, payload, timeout)] = delivered
+    assert url == "https://api.brevo.com/v3/smtp/email"
+    assert payload["sender"] == {"email": "sender@example.test"}
+    assert payload["to"] == [{"email": "alice@example.test"}]
+    assert "/verify-email?token=test-token" in payload["htmlContent"]
+    assert timeout == 10
+    assert not FakeSMTP.instances
+    assert not get_outbox()
