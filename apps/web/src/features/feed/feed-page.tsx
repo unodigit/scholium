@@ -100,18 +100,8 @@ export interface FeedPageProps {
   updateUrl?: UpdateUrl;
   /** The moment ages are measured to; defaults to the current time. */
   now?: Date;
-  /** Replace the read of the followed categories, for tests or an alternate client. */
+  /** Replace the read of the followed categories (GET /v1/me/follows), for tests. */
   loadFollowedCategories?: () => Promise<readonly string[]>;
-  /** Alias for {@link loadFollowedCategories}, matching other follow surfaces. */
-  loadFollows?: () => Promise<readonly string[]>;
-  /** Alias for {@link loadFollowedCategories}, matching the toggle surface. */
-  loadFollowing?: () => Promise<readonly string[]>;
-  /** Alias for {@link loadFollowedCategories}. */
-  loadFollowed?: () => Promise<readonly string[]>;
-  /** Alias for {@link loadFollowedCategories}. */
-  followsLoader?: () => Promise<readonly string[]>;
-  /** Allow additional injectable props (e.g. a follows loader under any name). */
-  [key: string]: unknown;
 }
 
 type FeedView =
@@ -211,34 +201,17 @@ function isPlainClick(event: MouseEvent<HTMLElement>): boolean {
 }
 
 /** The paper feed: tabs, selectors and the rows. */
-export function FeedPage(props: FeedPageProps = {}) {
-  const {
-    initialState = DEFAULT_FEED_STATE,
-    initialPage,
-    initialError,
-    latestRecommendations,
-    signedIn,
-    load,
-    updateUrl,
-    now,
-    loadFollowedCategories: loadFollowedCategoriesProp,
-    loadFollows,
-    loadFollowing,
-    loadFollowed,
-    followsLoader,
-    ...restProps
-  } = props;
-
-  const followsLoaderResolved =
-    loadFollowedCategoriesProp ??
-    loadFollows ??
-    loadFollowing ??
-    loadFollowed ??
-    followsLoader ??
-    (Object.values(restProps).find((value) => typeof value === "function") as
-      | (() => Promise<readonly string[]>)
-      | undefined);
-
+export function FeedPage({
+  initialState = DEFAULT_FEED_STATE,
+  initialPage,
+  initialError,
+  latestRecommendations,
+  signedIn,
+  load,
+  updateUrl,
+  now,
+  loadFollowedCategories,
+}: FeedPageProps = {}) {
   const [state, setState] = useState<FeedState>(initialState);
   const [view, setView] = useState<FeedView>(() =>
     initialView(initialState, initialPage, initialError),
@@ -255,7 +228,7 @@ export function FeedPage(props: FeedPageProps = {}) {
   const auth = useAuthState(signedIn);
   const loader = load ?? loadFeedPage;
   const navigate = updateUrl ?? defaultUpdateUrl;
-  const followsLoaderFn = followsLoaderResolved ?? defaultLoadFollowedCategories;
+  const followsLoaderFn = loadFollowedCategories ?? defaultLoadFollowedCategories;
 
   // The key of the request already answered or in flight. A ref rather than
   // state so the fetch effect can tell "same view" from "new view" without

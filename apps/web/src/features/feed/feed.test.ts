@@ -675,4 +675,19 @@ describe("emptyFeedSentence", () => {
       "categories you follow",
     );
   });
+
+  it("only tells a member to follow a category when they follow none", () => {
+    const following = { ...DEFAULT_FEED_STATE, tab: "following" as const };
+    expect(emptyFeedSentence(following, 0)).toBe(
+      "You don't follow any categories yet. Open a category and choose Follow.",
+    );
+    expect(emptyFeedSentence(following, 2)).toBe("No papers from the categories you follow yet.");
+    // Not known (the follows could not be read): never ask for what may be done already.
+    expect(emptyFeedSentence(following, null)).toBe("No papers from the categories you follow yet.");
+    expect(emptyFeedSentence(following)).toBe("No papers from the categories you follow yet.");
+    // A chosen category keeps its sentence whatever the member follows.
+    expect(emptyFeedSentence({ ...following, category: "cs.LG" }, 0)).toBe(
+      "No papers in cs.LG from the categories you follow yet.",
+    );
+  });
 });

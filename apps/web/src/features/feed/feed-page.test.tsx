@@ -18,6 +18,7 @@ import {
   type FeedItem,
   type FeedPageData,
   type FeedState,
+  feedHref,
 } from "./feed";
 
 const NOW = new Date("2026-11-16T12:00:00Z");
@@ -721,6 +722,38 @@ describe("FeedPage following tab", () => {
 
     await screen.findByText(/You don't follow any categories yet/);
     expect(screen.getByRole("link", { name: "Open cs.AI" }).getAttribute("href")).toBe("/c/cs.AI");
+  });
+
+  it("offers the latest papers, not a category to follow, to a member who follows one", async () => {
+    renderFeed({
+      initialState: following,
+      initialPage: undefined,
+      signedIn: true,
+      load: vi.fn(async () => page([])) as never,
+      loadFollowedCategories: vi.fn(async () => ["cs.LG"]),
+    });
+
+    await screen.findByText("No papers from the categories you follow yet.");
+    expect(screen.queryByText(/choose Follow/)).toBeNull();
+    expect(screen.queryByRole("link", { name: "Open cs.AI" })).toBeNull();
+    expect(screen.getByRole("link", { name: "See the latest papers" }).getAttribute("href")).toBe(
+      feedHref({ ...following, tab: "latest" }),
+    );
+  });
+
+  it("does not ask a member to follow when their follows cannot be read", async () => {
+    renderFeed({
+      initialState: following,
+      initialPage: undefined,
+      signedIn: true,
+      load: vi.fn(async () => page([])) as never,
+      loadFollowedCategories: vi.fn(async () => {
+        throw new Error("network down");
+      }),
+    });
+
+    await screen.findByText("No papers from the categories you follow yet.");
+    expect(screen.queryByText(/choose Follow/)).toBeNull();
   });
 });
 
