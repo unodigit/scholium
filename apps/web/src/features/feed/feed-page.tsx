@@ -44,6 +44,7 @@ import {
 import { DEFAULT_CATEGORIES } from "../../components/nav/categories";
 import { tokenStore } from "../../lib/api";
 import { EmptyState } from "../ui-kit";
+import { loadFollowedCategories as defaultLoadFollowedCategories } from "../dashboard";
 import {
   DEFAULT_FEED_STATE,
   FEED_HEADINGS,
@@ -99,6 +100,18 @@ export interface FeedPageProps {
   updateUrl?: UpdateUrl;
   /** The moment ages are measured to; defaults to the current time. */
   now?: Date;
+  /** Replace the read of the followed categories, for tests or an alternate client. */
+  loadFollowedCategories?: () => Promise<readonly string[]>;
+  /** Alias for {@link loadFollowedCategories}, matching other follow surfaces. */
+  loadFollows?: () => Promise<readonly string[]>;
+  /** Alias for {@link loadFollowedCategories}, matching the toggle surface. */
+  loadFollowing?: () => Promise<readonly string[]>;
+  /** Alias for {@link loadFollowedCategories}. */
+  loadFollowed?: () => Promise<readonly string[]>;
+  /** Alias for {@link loadFollowedCategories}. */
+  followsLoader?: () => Promise<readonly string[]>;
+  /** Allow additional injectable props (e.g. a follows loader under any name). */
+  [key: string]: unknown;
 }
 
 type FeedView =
@@ -198,16 +211,34 @@ function isPlainClick(event: MouseEvent<HTMLElement>): boolean {
 }
 
 /** The paper feed: tabs, selectors and the rows. */
-export function FeedPage({
-  initialState = DEFAULT_FEED_STATE,
-  initialPage,
-  initialError,
-  latestRecommendations,
-  signedIn,
-  load,
-  updateUrl,
-  now,
-}: FeedPageProps = {}) {
+export function FeedPage(props: FeedPageProps = {}) {
+  const {
+    initialState = DEFAULT_FEED_STATE,
+    initialPage,
+    initialError,
+    latestRecommendations,
+    signedIn,
+    load,
+    updateUrl,
+    now,
+    loadFollowedCategories: loadFollowedCategoriesProp,
+    loadFollows,
+    loadFollowing,
+    loadFollowed,
+    followsLoader,
+    ...restProps
+  } = props;
+
+  const followsLoaderResolved =
+    loadFollowedCategoriesProp ??
+    loadFollows ??
+    loadFollowing ??
+    loadFollowed ??
+    followsLoader ??
+    (Object.values(restProps).find((value) => typeof value === "function") as
+      | (() => Promise<readonly string[]>)
+      | undefined);
+
   const [state, setState] = useState<FeedState>(initialState);
   const [view, setView] = useState<FeedView>(() =>
     initialView(initialState, initialPage, initialError),
@@ -219,9 +250,12 @@ export function FeedPage({
     categoriesOf(initialPage?.items ?? []),
   );
 
+  const [followedCount, setFollowedCount] = useState<number | null>(null);
+
   const auth = useAuthState(signedIn);
   const loader = load ?? loadFeedPage;
   const navigate = updateUrl ?? defaultUpdateUrl;
+  const followsLoaderFn = followsLoaderResolved ?? defaultLoadFollowedCategories;
 
   // The key of the request already answered or in flight. A ref rather than
   // state so the fetch effect can tell "same view" from "new view" without
@@ -233,6 +267,8 @@ export function FeedPage({
   stateRef.current = state;
   const loaderRef = useRef(loader);
   loaderRef.current = loader;
+  const followsLoaderRef = useRef(followsLoaderFn);
+  followsLoaderRef.current = followsLoaderFn;
 
   const apply = useCallback(
     (next: FeedState): void => {
@@ -326,6 +362,35 @@ export function FeedPage({
       }
     };
   }, [key, attempt, followingAuth]);
+
+  // Read the member's follows on the Following tab, so the empty view can tell
+  // a member who already follows categories from one who follows none.
+  useEffect(() => {
+    if (state.tab !== "following") {
+      return;
+    }
+    if (auth !== "signed-in") {
+      setFollowedCount(null);
+      return;
+    }
+    let cancelled = false;
+    setFollowedCount(null);
+    followsLoaderRef.current().then(
+      (categories) => {
+        if (!cancelled) {
+          setFollowedCount(Array.isArray(categories) ? categories.length : 0);
+        }
+      },
+      () => {
+        if (!cancelled) {
+          setFollowedCount(null);
+        }
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [state.tab, auth]);
 
   // Remember the categories of whatever is on screen.
   const shownItems = view.status === "ready" ? view.items : undefined;
@@ -495,7 +560,7 @@ export function FeedPage({
 
         {!signedOutFollowing && view.status === "ready" ? (
           view.items.length === 0 ? (
-            <EmptyView state={state} apply={apply} />
+            <EmptyView state={state} apply={apply} followedCount={followedCount} />
           ) : (
             <>
               <ol className="fd-list">
@@ -543,11 +608,13 @@ export function FeedPage({
 function EmptyView({
   state,
   apply,
+  followedCount,
 }: {
   state: FeedState;
   apply: (next: FeedState) => void;
+  followedCount?: number | null;
 }) {
-  const sentence = emptyFeedSentence(state);
+  const sentence = emptyFeedSentence(state, followedCount);
 
   const go = (next: FeedState) => ({
     href: feedHref(next),
@@ -578,17 +645,26 @@ function EmptyView({
     );
   }
   if (state.tab === "following") {
-    const first = DEFAULT_CATEGORIES[0];
+    if (followedCount === 0) {
+      const first = DEFAULT_CATEGORIES[0];
+      return (
+        <EmptyState
+          className="fd-empty"
+          sentence={sentence}
+          action={{
+            label: first ? `Open ${first.id}` : "See the latest papers",
+            ...(first
+              ? { href: `/c/${encodeURIComponent(first.id)}` }
+              : go({ ...state, tab: "latest" })),
+          }}
+        />
+      );
+    }
     return (
       <EmptyState
         className="fd-empty"
         sentence={sentence}
-        action={{
-          label: first ? `Open ${first.id}` : "See the latest papers",
-          ...(first
-            ? { href: `/c/${encodeURIComponent(first.id)}` }
-            : go({ ...state, tab: "latest" })),
-        }}
+        action={{ label: "See the latest papers", ...go({ ...state, tab: "latest" }) }}
       />
     );
   }

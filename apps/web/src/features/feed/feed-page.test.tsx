@@ -716,9 +716,10 @@ describe("FeedPage following tab", () => {
       initialPage: undefined,
       signedIn: true,
       load: vi.fn(async () => page([])) as never,
+      loadFollowedCategories: vi.fn(async () => []) as never,
     });
 
-    await screen.findByText(/No papers from the categories you follow yet/);
+    await screen.findByText(/You don't follow any categories yet/);
     expect(screen.getByRole("link", { name: "Open cs.AI" }).getAttribute("href")).toBe("/c/cs.AI");
   });
 });

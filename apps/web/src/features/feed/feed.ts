@@ -697,15 +697,22 @@ export function signInHref(state: FeedState): string {
 }
 
 /** The one sentence an empty view says, and a word for the category when one is chosen. */
-export function emptyFeedSentence(state: FeedState): string {
+export function emptyFeedSentence(
+  state: FeedState,
+  followedCount?: number | null,
+): string {
   const where = state.category.trim() === "" ? "" : ` in ${state.category.trim()}`;
   switch (state.tab) {
     case "reviewed":
       return `No reviewed papers${where} yet.`;
     case "following":
-      return state.category.trim() === ""
-        ? "No papers from the categories you follow yet. Open a category and choose Follow."
-        : `No papers${where} from the categories you follow yet.`;
+      if (state.category.trim() !== "") {
+        return `No papers${where} from the categories you follow yet.`;
+      }
+      if (followedCount === 0) {
+        return "You don't follow any categories yet. Open a category and choose Follow.";
+      }
+      return "No papers from the categories you follow yet.";
     default:
       return `No papers are listed${where} yet.`;
   }
