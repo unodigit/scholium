@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Prod round 3: F9 (.claw-forge/journeys/prod/_findings.md), found 2026-11-30 while verifying F8 on dev.scholium.fyi
+  (PostgreSQL, node signing key present).
+  Decisions (recorded here):
+  D1  Erasure is idempotent for the caller: repeating DELETE /v1/profiles/{did} (a double click, a retry) answers 202
+      every time. When the erasure.request record erase_profile would append is byte-identical to one already in the log
+      (same CID: same node author, subject, basis and created second), the erasure is already recorded and nothing is
+      appended. A repeat in a later second still appends its own record, as today.
+  D2  Only that case is absorbed: any other ledger.append failure (a different CID, a seq conflict, a database error)
+      still propagates.
+-->
+<bug_spec>
+
+  <bug index="1" shape="core" severity="low"
+       touches_files="apps/api/src/app/modules/profiles/service.py,apps/api/src/app/modules/profiles/tests/test_erasure_record.py">
+    <title>Erasing the same profile twice within one second answers 500 on a node with a signing key</title>
+    <symptoms>profiles/service.py erase_profile (~L248-268) always appends a fresh erasure.request signed by the node: {"v": 1, "type": "erasure.request", "author": node did, "created": now to the second, "prev": None, "body": {"subject": did, "basis": "data-subject-request"}}. Two erasures of the same DID in the same second build byte-identical records with the same CID, and ledger.append raises sqlalchemy IntegrityError ("event_log is append-only: an existing entry cannot be replaced" from the event_log_reject_replace trigger; ledger/service.py append documents the IntegrityError for a CID already in the log), so the second DELETE /v1/profiles/{did} answers 500 although the first erasure fully completed (key shredded, notifications scrubbed, record appended). Reproduced on dev.scholium.fyi 2026-11-30: erase_profile called twice in a row for one DID raised IntegrityError at seq 51. profiles/tests/test_erasure_scrubs_notifications.py::test_second_erase_succeeds passes only because that test's node has no usable signing key, so nothing is appended</symptoms>
+    <reproduction_steps>With a node signing key (the node_key fixture in test_erasure_record.py), save a profile, then call erase_profile(did) twice within the same second (or send DELETE /v1/profiles/{did} twice quickly): the second call raises IntegrityError / answers 500</reproduction_steps>
+    <expected>Per D1/D2: when the erasure.request erase_profile signs has a CID already present in the log (ledger.entry_by_cid finds it, checked before appending and again if ledger.append raises IntegrityError, which covers two concurrent requests), erase_profile returns normally without appending, and the route answers 202; any other append failure still raises. Tests added to test_erasure_record.py, using the node_key fixture and a clock patched so both calls stamp the same second: two DELETE /v1/profiles/{did} both answer 202 and the log holds exactly one erasure.request naming the DID; two calls whose clock differs by one second append two records; when ledger.append raises IntegrityError for a record whose CID is not in the log, erase_profile still raises. The existing erasure-record and erasure-scrub tests still pass</expected>
+    <actual>A double-click on "Erase my profile" shows a server error for an erasure that has in fact succeeded</actual>
+    <constraints>Do not change the erasure.request record format, its signing, the ledger module, the append-only triggers or the F8 notification scrub. Do not catch IntegrityError broadly.</constraints>
+  </bug>
+
+</bug_spec>
