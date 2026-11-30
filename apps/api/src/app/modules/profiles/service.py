@@ -199,14 +199,6 @@ def read_profile(did: str) -> Optional[ProfileData]:
     )
 
 
-def _now() -> datetime:
-    """Current UTC time, indirection so tests can freeze the clock."""
-    try:
-        return datetime.now(timezone.utc)
-    except TypeError:
-        return datetime.now()
-
-
 def erase_profile(did: str) -> None:
     """Crypto-shred ``did``'s profile and record the erasure on the event log.
 
@@ -263,7 +255,7 @@ def erase_profile(did: str) -> None:
             "v": 1,
             "type": ERASURE_RECORD_TYPE,
             "author": did_key_from_signing_key(key),
-            "created": _now().strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "created": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "prev": None,
             "body": {"subject": did, "basis": "data-subject-request"},
             "proofs": [],
