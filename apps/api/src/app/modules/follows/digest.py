@@ -64,7 +64,8 @@ from sqlalchemy.exc import OperationalError, ProgrammingError
 
 from app import db, jobs
 from app.modules.catalog import listing as catalog
-from app.modules.notifications import Email, log_to_outbox, send_email
+from app.modules.notifications import Email, log_to_outbox
+from app.modules.notifications.emailer import deliver_email, email_delivery_configured
 from app.modules.notifications.emailer import DEFAULT_FROM
 from app.modules.profiles import email_verified, read_profile
 from app.modules.search.query import search_versions, version_has_code
@@ -459,12 +460,11 @@ def _deliver(did: str, address: str, subject: str, body: str) -> bool:
     email = Email(
         to=address, from_addr=DEFAULT_FROM, subject=subject, body=body, did=did, kind=DIGEST_KIND
     )
-    smtp_url = (settings.SMTP_URL or "").strip()
-    if not smtp_url:
+    if not email_delivery_configured():
         log_to_outbox(email)
         return True
     try:
-        send_email(email, smtp_url)
+        deliver_email(email)
     except Exception:
         logger.exception("SMTP delivery of the daily digest to %s failed", did)
         log_to_outbox(email, reason="smtp delivery failed")

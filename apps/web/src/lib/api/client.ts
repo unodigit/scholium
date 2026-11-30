@@ -148,13 +148,6 @@ function isAbsoluteUrl(path: string): boolean {
   return /^[a-z][a-z0-9+.-]*:\/\//i.test(path);
 }
 
-function joinUrl(baseUrl: string, path: string): string {
-  if (isAbsoluteUrl(path)) {
-    return path;
-  }
-  return `${baseUrl.replace(/\/+$/, "")}/${path.replace(/^\/+/, "")}`;
-}
-
 /** Append a serialised query to a URL that may already have one. */
 function appendQuery(url: string, query?: QueryParams): string {
   const serialized = buildQueryString(query);
@@ -322,7 +315,7 @@ export class ApiClient {
     } = options;
 
     const base = resolveApiBaseUrl(baseUrl ?? this.optionsBaseUrl);
-    const url = this.buildUrl(base, path, query, prefix);
+    const url = this.buildUrl(base, path, query, prefix, Boolean(baseUrl ?? this.optionsBaseUrl));
 
     const { body: encodedBody, isJson } = encodeBody(body);
     const headers = new Headers(this.defaultHeaders);
@@ -484,6 +477,7 @@ export class ApiClient {
     path: string,
     query: QueryParams | undefined,
     prefix: boolean,
+    explicitBase: boolean,
   ): string {
     if (isAbsoluteUrl(path)) {
       return appendQuery(path, query);
@@ -494,6 +488,12 @@ export class ApiClient {
       if (normalized !== prefixValue && !normalized.startsWith(`${prefixValue}/`)) {
         normalized = `${prefixValue}/${normalized}`;
       }
+    }
+    if (
+      !explicitBase && normalized.startsWith("v1/auth/") &&
+      process.env.NEXT_PUBLIC_SAME_ORIGIN_API === "1" && typeof window !== "undefined"
+    ) {
+      return appendQuery(`${window.location.origin}/${normalized}`, query);
     }
     return appendQuery(`${base}/${normalized}`, query);
   }
@@ -528,9 +528,12 @@ export class ApiClient {
   }
 
   private async performRefresh(): Promise<AuthTokens | null> {
-    const url = joinUrl(
+    const url = this.buildUrl(
       resolveApiBaseUrl(this.optionsBaseUrl),
       this.refreshPath,
+      undefined,
+      false,
+      Boolean(this.optionsBaseUrl),
     );
     // A refresh that started before an explicit sign-in must not clear the
     // tokens that sign-in just stored: only clear the state this attempt

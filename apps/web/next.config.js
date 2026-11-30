@@ -412,6 +412,11 @@ const nextConfig = {
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders() }];
   },
+  async rewrites() {
+    return process.env.NEXT_PUBLIC_SAME_ORIGIN_API === "1"
+      ? [{ source: "/v1/auth/:path*", destination: `${apiOrigin()}/v1/auth/:path*` }]
+      : [];
+  },
   async redirects() {
     return legacyFeedRedirects();
   },

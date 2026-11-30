@@ -658,3 +658,11 @@ describe("the build identity the config hands to Next", () => {
     expect(second.env!.SCHOLIUM_BUILD_DATETIME).toBe(fixedDatetime);
   });
 });
+
+it("proxies only authentication routes when first-party cookies are enabled", async () => {
+  vi.stubEnv("NEXT_PUBLIC_SAME_ORIGIN_API", "1");
+  vi.stubEnv("NEXT_PUBLIC_API_URL", "https://api.example.test");
+  expect(await nextConfig.rewrites!()).toEqual([
+    { source: "/v1/auth/:path*", destination: "https://api.example.test/v1/auth/:path*" },
+  ]);
+});

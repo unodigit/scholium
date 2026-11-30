@@ -76,6 +76,7 @@ async function expectError<T extends Error = ApiError>(promise: Promise<unknown>
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
 });
 
 describe("resolveApiBaseUrl", () => {
@@ -96,6 +97,25 @@ describe("resolveApiBaseUrl", () => {
 });
 
 describe("ApiClient requests", () => {
+  it("uses first-party cookies for browser sign-in and refresh", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SAME_ORIGIN_API", "1");
+    vi.stubEnv("NEXT_PUBLIC_API_URL", BASE);
+    vi.stubGlobal("window", { location: { origin: "https://scholium.example" } });
+    const { client, fetchMock } = createHarness({ baseUrl: undefined });
+    fetchMock.mockImplementation(async (url) => String(url).endsWith("/refresh")
+      ? jsonResponse({ access_token: "new-access", expires_in: 900 })
+      : jsonResponse({ ok: true }));
+
+    await client.post("/auth/email/start", { email: "reader@example.test" });
+    await client.refresh();
+    await client.get("/papers");
+
+    expect(requestUrl(fetchMock, 0)).toBe("https://scholium.example/v1/auth/email/start");
+    expect(requestUrl(fetchMock, 1)).toBe("https://scholium.example/v1/auth/refresh");
+    expect(requestInit(fetchMock, 1).credentials).toBe("include");
+    expect(requestUrl(fetchMock, 2)).toBe(`${BASE}/v1/papers`);
+  });
+
   it("targets NEXT_PUBLIC_API_URL and prefixes /v1", async () => {
     vi.stubEnv("NEXT_PUBLIC_API_URL", "https://env.api.test");
     const store = new TokenStore(new MemoryTokenStorage());

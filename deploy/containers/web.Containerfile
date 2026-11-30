@@ -59,8 +59,12 @@ ARG NEXT_PUBLIC_API_URL=http://localhost:8000
 # Public origin of this deployment (share links, OG images). Optional at build
 # time; a production deployment must set it to a non-loopback URL.
 ARG NEXT_PUBLIC_SITE_URL=
+ARG NEXT_PUBLIC_SAME_ORIGIN_API=
+ARG SCHOLIUM_ENV=
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL \
-    NEXT_PUBLIC_SITE_URL=$NEXT_PUBLIC_SITE_URL
+    NEXT_PUBLIC_SITE_URL=$NEXT_PUBLIC_SITE_URL \
+    NEXT_PUBLIC_SAME_ORIGIN_API=$NEXT_PUBLIC_SAME_ORIGIN_API \
+    SCHOLIUM_ENV=$SCHOLIUM_ENV
 
 # Build identity: the commit the image was built from. The build context carries
 # no .git, so the SHA arrives as a build arg from the local stack (or from

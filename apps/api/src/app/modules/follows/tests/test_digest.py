@@ -27,7 +27,7 @@ from app import db, jobs
 from app.modules import follows
 from app.modules.follows import digest
 from app.modules.follows.models import DigestState
-from app.modules.notifications import clear_outbox, get_outbox
+from app.modules.notifications import clear_outbox, emailer, get_outbox
 from app.modules.profiles import (
     ProfileData,
     issue_verification_token,
@@ -524,7 +524,7 @@ def test_digest_recipients_are_accounts_that_follow_or_saved_a_search():
 def test_digest_goes_through_smtp_when_it_is_configured(monkeypatch):
     sent = []
     monkeypatch.setattr(settings, "SMTP_URL", "smtp://mail.example:25")
-    monkeypatch.setattr(digest, "send_email", lambda email, url: sent.append((email, url)))
+    monkeypatch.setattr(emailer, "send_email", lambda email, url, **options: sent.append((email, url)))
     did, address = reader()
     category = _category()
     follows.follow_category(did, category)
@@ -541,11 +541,11 @@ def test_digest_goes_through_smtp_when_it_is_configured(monkeypatch):
 
 
 def test_a_failed_smtp_delivery_keeps_the_window_open_for_the_next_run(monkeypatch):
-    def refuse(email, url):
+    def refuse(email, url, **options):
         raise OSError("connection refused")
 
     monkeypatch.setattr(settings, "SMTP_URL", "smtp://mail.example:25")
-    monkeypatch.setattr(digest, "send_email", refuse)
+    monkeypatch.setattr(emailer, "send_email", refuse)
     did, address = reader()
     category = _category()
     follows.follow_category(did, category)
@@ -560,7 +560,7 @@ def test_a_failed_smtp_delivery_keeps_the_window_open_for_the_next_run(monkeypat
     assert parked["reason"] == "smtp delivery failed"
 
     delivered = []
-    monkeypatch.setattr(digest, "send_email", lambda email, url: delivered.append(email))
+    monkeypatch.setattr(emailer, "send_email", lambda email, url, **options: delivered.append(email))
     digest.run_daily_digest(now=now + timedelta(minutes=10))
 
     (email,) = [e for e in delivered if e.to == address]
@@ -667,7 +667,7 @@ def test_running_the_job_again_does_not_double_the_chain():
 def test_a_job_with_an_undeliverable_digest_raises_but_still_queues_tomorrow(monkeypatch):
     monkeypatch.setattr(settings, "SMTP_URL", "smtp://mail.example:25")
     monkeypatch.setattr(
-        digest, "send_email", lambda email, url: (_ for _ in ()).throw(OSError("down"))
+        emailer, "send_email", lambda email, url, **options: (_ for _ in ()).throw(OSError("down"))
     )
     did, _ = reader()
     category = _category()

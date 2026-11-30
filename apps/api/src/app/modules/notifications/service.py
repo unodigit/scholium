@@ -22,9 +22,8 @@ import logging
 from typing import Any, Mapping, Optional
 
 from app import db
-from app.settings import settings
 
-from .emailer import _ADDRESS_KEYS, build_email, log_to_outbox, send_email
+from .emailer import _ADDRESS_KEYS, build_email, deliver_email, email_delivery_configured, log_to_outbox
 from .models import Notification, ensure_table
 from .panel import settle_panel_notices
 from .restoration import settle_restoration_notices
@@ -137,13 +136,12 @@ def notify(did: str, kind: str, payload: Optional[Any] = None) -> Notification:
         session.close()
 
     email = build_email(did, kind, stored_payload, notification_id=notification_id)
-    smtp_url = (settings.SMTP_URL or "").strip()
-    if smtp_url:
+    if email_delivery_configured():
         try:
-            send_email(email, smtp_url)
+            deliver_email(email)
         except Exception:
             logger.exception(
-                "SMTP delivery failed for notification %s (%s); logging to outbox",
+                "Email delivery failed for notification %s (%s); logging to outbox",
                 notification_id,
                 kind,
             )
